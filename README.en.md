@@ -393,7 +393,9 @@ Click the oh-my-x icon in the browser toolbar to open the settings popup (400 pi
 | **Insights** (Insights) | Dashboards: Original Content Rewards, account activity, audience insights; page badges: viral radar, ratio badges, follower counts, bookmark counts |
 | **Create** (Create & Publish) | Quote my posts, image grid and ordering, mention by name, save selection to drafts, AI quote drafts, schedule overview |
 | **Engage** (Engage & Lists) | Keyboard shortcuts and bottom bar, jump to replies, like when replying, media download, non-follower marker, Favorites, X Lists |
-| **Settings** | AI service configuration |
+| **Settings** | AI service configuration (built-in presets for xAI / Grok, OpenAI, and DeepSeek, plus any OpenAI-compatible API) |
+
+**AI service**: AI search query conversion, AI quote drafts, and AI reply scoring share the Base URL, API key, and default model configured here. Quick presets are included for **xAI (Grok)** (`https://api.x.ai/v1`, recommended model `grok-4.20-non-reasoning-latest`), **OpenAI**, and **DeepSeek**; you can also edit the fields for any OpenAI-compatible endpoint. After entering your API key, click Authorize and test connection to grant host permission only for that service.
 
 The Filter tab has two levels: the first shows each feature's switch and status; click Settings, Manage muted words, Manage lists, or All records at the bottom right of a card to open the second level, and use the back button at the top left to return.
 

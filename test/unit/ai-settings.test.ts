@@ -1,24 +1,26 @@
 import { createApp, nextTick, type App } from 'vue'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import AiServiceCard from '../../entrypoints/popup/components/sections/AiServiceCard.vue'
-import { KeyAiServiceApiKey, KeyAiServiceBaseUrl } from '../../storage-keys'
+import { KeyAiServiceApiKey, KeyAiServiceBaseUrl, KeyAiServiceModel } from '../../storage-keys'
 import { flushMicrotasks, portPair } from '../helpers/runtime-port'
 
 let app: App
 let root: HTMLDivElement
 let request: ReturnType<typeof vi.fn>
 let connect: ReturnType<typeof vi.fn>
+let setStorage: ReturnType<typeof vi.fn>
 let ports: ReturnType<typeof portPair>[]
 beforeEach(async () => {
   ports = []
   request = vi.fn().mockResolvedValue(true)
   connect = vi.fn(() => { const pair = portPair(); ports.push(pair); return pair.client })
+  setStorage = vi.fn().mockResolvedValue(undefined)
   vi.stubGlobal('browser', {
     runtime: { id: 'test-extension', connect, sendMessage: vi.fn().mockResolvedValue({ ok: true }) },
     permissions: { request },
     storage: { local: {
       get: async () => ({ [KeyAiServiceApiKey]: 'test-key', [KeyAiServiceBaseUrl]: 'https://ai.example/v1' }),
-      set: vi.fn().mockResolvedValue(undefined),
+      set: setStorage,
     } },
   })
   root = document.createElement('div'); document.body.append(root)
@@ -62,4 +64,25 @@ it('disconnects when settings unmount during an active test', async () => {
   await flushMicrotasks()
   app.unmount()
   expect(ports[0]?.client.disconnect).toHaveBeenCalled()
+})
+
+it('applies the xAI (Grok) preset, keeps API key, persists settings, and requests api.x.ai permission', async () => {
+  const xaiButton = root.querySelector<HTMLButtonElement>('[data-preset-id="xai"]')!
+  expect(xaiButton.getAttribute('aria-pressed')).toBe('false')
+  xaiButton.click()
+  await flushMicrotasks(); await nextTick()
+
+  expect(xaiButton.getAttribute('aria-pressed')).toBe('true')
+  expect(root.querySelector<HTMLInputElement>('#ai-base-url')!.value).toBe('https://api.x.ai/v1')
+  expect(root.querySelector<HTMLInputElement>('#ai-model')!.value).toBe('grok-4.20-non-reasoning-latest')
+  expect(root.querySelector<HTMLInputElement>('#ai-api-key')!.value).toBe('test-key')
+  expect(root.querySelector<HTMLInputElement>('#ai-api-key')!.placeholder).toBe('xai-...')
+  expect(setStorage).toHaveBeenCalledWith({
+    [KeyAiServiceBaseUrl]: 'https://api.x.ai/v1',
+    [KeyAiServiceApiKey]: 'test-key',
+    [KeyAiServiceModel]: 'grok-4.20-non-reasoning-latest',
+  })
+
+  button('测试连接').click()
+  expect(request).toHaveBeenCalledWith({ origins: ['https://api.x.ai/*'] })
 })

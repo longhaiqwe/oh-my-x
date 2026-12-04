@@ -155,6 +155,7 @@ export const en: Record<keyof typeof zhCN, string> = {
   'aiService.current': 'Using: {service} / {model}',
   'aiService.modelHint': 'Leave empty to use the AI service default model',
   'aiService.defaultModel': 'Default model',
+  'aiService.presets': 'Quick presets',
   'feature.aiService.description': 'Quote drafts and reply checks share the endpoint and API key. Each feature can use its own model',
   'feature.aiService.label': 'AI service',
   'module.settings.description': 'Set up the AI service shared by all features',

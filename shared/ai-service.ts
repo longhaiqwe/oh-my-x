@@ -8,6 +8,48 @@ export const AI_SERVICE_KEYS = [KeyAiServiceBaseUrl, KeyAiServiceApiKey, KeyAiSe
 export const AI_CONFIG_KEYS = [...AI_SERVICE_KEYS, KeyAiRepostBaseUrl, KeyAiRepostApiKey, KeyAiRepostModel, KeySpamAiModel]
 export const MIGRATE_AI_SERVICE = 'XF_MIGRATE_AI_SERVICE'
 
+export interface AiServicePreset {
+  id: 'xai' | 'openai' | 'deepseek'
+  label: string
+  baseUrl: string
+  model: string
+  keyPlaceholder: string
+}
+
+export const AI_SERVICE_PRESETS: readonly AiServicePreset[] = [
+  {
+    id: 'xai',
+    label: 'xAI (Grok)',
+    baseUrl: 'https://api.x.ai/v1',
+    model: 'grok-4.20-non-reasoning-latest',
+    keyPlaceholder: 'xai-...',
+  },
+  {
+    id: 'openai',
+    label: 'OpenAI',
+    baseUrl: 'https://api.openai.com/v1',
+    model: 'gpt-4o-mini',
+    keyPlaceholder: 'sk-...',
+  },
+  {
+    id: 'deepseek',
+    label: 'DeepSeek',
+    baseUrl: 'https://api.deepseek.com/v1',
+    model: 'deepseek-chat',
+    keyPlaceholder: 'sk-...',
+  },
+]
+
+function normalizeBaseUrl(raw: string): string {
+  return raw.trim().replace(/\/+$/, '').toLowerCase()
+}
+
+export function matchAiServicePreset(baseUrl: string): AiServicePreset | undefined {
+  const normalized = normalizeBaseUrl(baseUrl)
+  if (!normalized) return undefined
+  return AI_SERVICE_PRESETS.find((preset) => normalizeBaseUrl(preset.baseUrl) === normalized)
+}
+
 /** Only missing keys migrate: explicitly cleared values must never revive legacy credentials. */
 export function aiServiceMigrationPatch(raw: Record<string, unknown>): Record<string, string> {
   const patch: Record<string, string> = {}

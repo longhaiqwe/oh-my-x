@@ -435,7 +435,7 @@ const TWEET_ID_RE = /^\d{1,25}$/
 const DEFAULT_REPLY_SCORE_DAILY_LIMIT = Number(defaultPreferences[KeySpamAiDailyLimit]) || 300
 
 // 已知支持 response_format: json_object 的服务；其他 OpenAI 兼容服务可能不认这个参数，不带
-const JSON_MODE_HOSTS = new Set(['api.openai.com', 'api.deepseek.com'])
+const JSON_MODE_HOSTS = new Set(['api.openai.com', 'api.deepseek.com', 'api.x.ai'])
 
 function supportsJsonMode(endpoint: string): boolean {
   try { return JSON_MODE_HOSTS.has(new URL(endpoint).hostname) } catch { return false }

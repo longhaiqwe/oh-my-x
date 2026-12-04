@@ -155,6 +155,7 @@ export const zhCN = {
   'aiService.current': '当前使用：{service} / {model}',
   'aiService.modelHint': '留空时使用 AI 服务的默认模型',
   'aiService.defaultModel': '默认模型',
+  'aiService.presets': '常用服务预设',
   'feature.aiService.description': '总结转发和评论判断共用服务地址与 API Key，各功能可以单独指定模型',
   'feature.aiService.label': 'AI 服务',
   'module.settings.description': '配置各项功能共用的 AI 服务',
