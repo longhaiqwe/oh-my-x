@@ -2,9 +2,25 @@
 
 ## Unreleased
 
-### Documentation
+## 3.5.0 - 2026-12-16
 
-- 2026-11-12: Record the native Chrome review-submission workflow as the user-requested default, including file-picker recovery, so future releases do not depend on unconfigured API credentials.
+### Features
+
+- **Original Content Rewards pay-period estimates & actuals**: Decode per-payout records directly from X's rewards response and group daily verified impressions by X's 14-day UTC pay periods (Wed–Tue). Estimate the pending/current period and yesterday's value from the previous paid period's rate per 1K verified impressions, flag totals below the $30 minimum payout, and freeze estimate snapshots once paid to track actual vs. estimated differences. The dashboard provides a desktop comparison table, mobile stacked cards, and a clean `$0.00` first-period empty state.
+- **Immersive translation & bilingual video subtitles**: Add bilingual translation for X posts, article paragraphs, and an X Article bilingual studio. Add bilingual video subtitles that prefer native text tracks and can optionally extract audio locally for transcription via your configured ASR service (Groq, OpenAI, OpenRouter, or custom OpenAI-compatible host) and AI translation.
+- **View counts**: Restore native-style view counts next to Like on timeline cards when X hides them, reading data already loaded by X with no extra network requests and sharing it with Viral radar and ratio badges.
+- **Visual search date picker**: Add a calendar date-range popover to the X search filter bar (`since:` / `until:` operators).
+- **AI preset & license**: Add xAI (Grok) preset to AI service configuration and add the MIT License.
+
+### Fixes & Improvements
+
+- Prevent X's sticky reply composer toolbar from overlapping the text input in inline composers and reply dialogs, scrolling smoothly to keep the toolbar in view.
+- Restrict tweet and user metrics interceptor URL exclusion checks to the URL path so `badge` query flags no longer drop valid GraphQL responses.
+- Track daily impressions coverage start (`coveredFrom`) so zero-impression days on new accounts do not trigger repeated 91-day fetches or false missing-day warnings, and persist page state before updating payout snapshots.
+
+### Permissions
+
+- Add required host permission `https://cdn.syndication.twimg.com/*` to fetch public tweet video metadata without cookies for video subtitle transcription; update `PRIVACY.md`.
 
 ## 3.4.2 - 2026-11-25
 
