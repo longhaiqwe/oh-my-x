@@ -54,6 +54,7 @@ export const KeyScheduledSidebar = 'scheduledSidebar' // 右侧栏搜索框下�
 export const KeyScheduledSidebarCollapsed = 'scheduledSidebarCollapsed' // 右侧栏排期面板是否收起（'on' = 收起），属于数据，不是设置项
 export const KeyRadarWidth = 'radarWidth'
 export const KeyUserFollowerCount = 'userFollowerCount' // 'all' | 'list' | 'off'
+export const KeyViewCount = 'viewCount' // 推文底部补回曝光数显示
 export const KeyBookmarkCount = 'bookmarkCount' // 书签按钮旁显示收藏数
 export const KeyMediaDownload = 'mediaDownload' // 分享菜单中的媒体下载选项
 
@@ -148,6 +149,34 @@ export const KeyAiRepostStyles = 'aiRepostStyles' // 自定义风格列表，JSO
 export const KeyAiRepostOptionB = 'aiRepostOptionB' // 第二条草稿类型
 export const KeyAiRepostStyleSamples = 'aiRepostStyleSamples' // 自己写过的转发样本，每条之间用单独一行 --- 隔开（单段样本也可只空一行）
 
+// 沉浸式翻译（推文 / 段落 / X 长文双栏对照）
+export const KeyTranslateTweetEnabled = 'translateTweetEnabled' // 推文正文下方显示翻译按钮
+export const KeyTranslateTweetAuto = 'translateTweetAuto' // 自动翻译外文推文
+export const KeyTranslateTweetMode = 'translateTweetMode' // 'bilingual' | 'target-only'
+export const KeyTranslateParagraphEnabled = 'translateParagraphEnabled' // 启用页面段落翻译悬浮球
+export const KeyTranslateParagraphAuto = 'translateParagraphAuto' // 自动翻译页面外文长段
+export const KeyTranslateArticleStudioEnabled = 'translateArticleStudioEnabled' // X 长文顶部显示左右对照入口
+export const KeyTranslateTargetLang = 'translateTargetLang' // 'zh-CN' | 'zh-TW' | 'ja' | 'ko' | 'en'
+export const KeyTranslateModel = 'translateModel' // 翻译与字幕分句专用模型；留空跟随公共默认模型
+
+// X 视频双语字幕
+export const KeySubtitleEnabled = 'subtitleEnabled' // 启用 X 视频双语字幕
+export const KeySubtitleDisplayMode = 'subtitleDisplayMode' // 'bilingual' | 'target-only' | 'source-only'
+export const KeySubtitleAutoTranslate = 'subtitleAutoTranslate' // 识别后自动翻译字幕
+export const KeySubtitlePreparationMode = 'subtitlePreparationMode' // 'complete' | 'realtime'
+export const KeySubtitleFontSize = 'subtitleFontSize' // 14 - 28 (px)
+export const KeySubtitleBgOpacity = 'subtitleBgOpacity' // 20 - 100 (%)
+export const KeySubtitleSourceLang = 'subtitleSourceLang' // 'auto' | 'en' | 'zh' | 'ja' | 'ko'
+
+// 语音识别服务（ASR）
+export const KeyAsrEnabled = 'asrEnabled' // 启用 AI 语音识别
+export const KeyAsrProvider = 'asrProvider' // 'groq' | 'openai' | 'openrouter'
+export const KeyAsrApiKey = 'asrApiKey' // 语音识别 API Key
+export const KeyAsrApiKeyProvider = 'asrApiKeyProvider' // 记录已填写 Key 归属的服务商，切换服务商防误用
+export const KeyAsrApiHost = 'asrApiHost' // 自定义 ASR 接口地址（可选）
+export const KeyAsrModel = 'asrModel' // 语音识别模型
+export const KeyAsrChunkSeconds = 'asrChunkSeconds' // 分块录音时长（秒）
+
 export const allSettingsKeys = [
   KeyAudienceEnabled,
   KeyNotificationCardsEnabled,
@@ -227,6 +256,7 @@ export const allSettingsKeys = [
   KeyQuickInteraction,
   KeyQuickInteractionDock,
   KeyUserFollowerCount,
+  KeyViewCount,
   KeyBookmarkCount,
   KeyMediaDownload,
   KeyAiRepostEnabled,
@@ -240,6 +270,28 @@ export const allSettingsKeys = [
   KeyAiRepostOptionA,
   KeyAiRepostOptionB,
   KeyAiRepostStyles,
+  KeyTranslateTweetEnabled,
+  KeyTranslateTweetAuto,
+  KeyTranslateTweetMode,
+  KeyTranslateParagraphEnabled,
+  KeyTranslateParagraphAuto,
+  KeyTranslateArticleStudioEnabled,
+  KeyTranslateTargetLang,
+  KeyTranslateModel,
+  KeySubtitleEnabled,
+  KeySubtitleDisplayMode,
+  KeySubtitleAutoTranslate,
+  KeySubtitlePreparationMode,
+  KeySubtitleFontSize,
+  KeySubtitleBgOpacity,
+  KeySubtitleSourceLang,
+  KeyAsrEnabled,
+  KeyAsrProvider,
+  KeyAsrApiKey,
+  KeyAsrApiKeyProvider,
+  KeyAsrApiHost,
+  KeyAsrModel,
+  KeyAsrChunkSeconds,
 ] as const
 
 export type SettingKey = (typeof allSettingsKeys)[number]
@@ -282,6 +334,35 @@ export const VIRAL_RELEVANT_KEYS = new Set<string>([
   KeyViralHighlightStyle,
   KeyViralShowLevels,
   KeyViralShowBadge,
+])
+
+// 触发沉浸式翻译 / 视频字幕 / X 长文对照配置热重载的 key 集合
+export const TRANSLATE_RELEVANT_KEYS = new Set<string>([
+  KeyAiServiceBaseUrl,
+  KeyAiServiceApiKey,
+  KeyAiServiceModel,
+  KeyTranslateTweetEnabled,
+  KeyTranslateTweetAuto,
+  KeyTranslateTweetMode,
+  KeyTranslateParagraphEnabled,
+  KeyTranslateParagraphAuto,
+  KeyTranslateArticleStudioEnabled,
+  KeyTranslateTargetLang,
+  KeyTranslateModel,
+  KeySubtitleEnabled,
+  KeySubtitleDisplayMode,
+  KeySubtitleAutoTranslate,
+  KeySubtitlePreparationMode,
+  KeySubtitleFontSize,
+  KeySubtitleBgOpacity,
+  KeySubtitleSourceLang,
+  KeyAsrEnabled,
+  KeyAsrProvider,
+  KeyAsrApiKey,
+  KeyAsrApiKeyProvider,
+  KeyAsrApiHost,
+  KeyAsrModel,
+  KeyAsrChunkSeconds,
 ])
 
 // 默认关键词（用户可在 options 页面增删）
@@ -490,6 +571,7 @@ export const defaultPreferences: Record<string, string | number | boolean> = {
   [KeyQuickInteraction]: 'on',
   [KeyQuickInteractionDock]: 'on',
   [KeyUserFollowerCount]: 'all',
+  [KeyViewCount]: 'on',
   [KeyBookmarkCount]: 'on',
   [KeyMediaDownload]: 'on',
   [KeyAiRepostEnabled]: 'on',
@@ -503,4 +585,26 @@ export const defaultPreferences: Record<string, string | number | boolean> = {
   [KeyAiRepostOptionA]: 'summary',
   [KeyAiRepostOptionB]: 'summary-short',
   [KeyAiRepostStyles]: '[]',
+  [KeyTranslateTweetEnabled]: 'on',
+  [KeyTranslateTweetAuto]: 'off',
+  [KeyTranslateTweetMode]: 'bilingual',
+  [KeyTranslateParagraphEnabled]: 'off',
+  [KeyTranslateParagraphAuto]: 'off',
+  [KeyTranslateArticleStudioEnabled]: 'on',
+  [KeyTranslateTargetLang]: 'zh-CN',
+  [KeyTranslateModel]: '',
+  [KeySubtitleEnabled]: 'on',
+  [KeySubtitleDisplayMode]: 'bilingual',
+  [KeySubtitleAutoTranslate]: 'on',
+  [KeySubtitlePreparationMode]: 'complete',
+  [KeySubtitleFontSize]: 18,
+  [KeySubtitleBgOpacity]: 85,
+  [KeySubtitleSourceLang]: 'en',
+  [KeyAsrEnabled]: 'on',
+  [KeyAsrProvider]: 'groq',
+  [KeyAsrApiKey]: '',
+  [KeyAsrApiKeyProvider]: '',
+  [KeyAsrApiHost]: '',
+  [KeyAsrModel]: 'whisper-large-v3-turbo',
+  [KeyAsrChunkSeconds]: 12,
 }

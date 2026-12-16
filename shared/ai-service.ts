@@ -1,11 +1,11 @@
 import {
   KeyAiServiceBaseUrl, KeyAiServiceApiKey, KeyAiServiceModel,
-  KeyAiRepostBaseUrl, KeyAiRepostApiKey, KeyAiRepostModel, KeySpamAiModel,
+  KeyAiRepostBaseUrl, KeyAiRepostApiKey, KeyAiRepostModel, KeySpamAiModel, KeyTranslateModel,
   defaultPreferences,
 } from '../storage-keys'
 
 export const AI_SERVICE_KEYS = [KeyAiServiceBaseUrl, KeyAiServiceApiKey, KeyAiServiceModel] as const
-export const AI_CONFIG_KEYS = [...AI_SERVICE_KEYS, KeyAiRepostBaseUrl, KeyAiRepostApiKey, KeyAiRepostModel, KeySpamAiModel]
+export const AI_CONFIG_KEYS = [...AI_SERVICE_KEYS, KeyAiRepostBaseUrl, KeyAiRepostApiKey, KeyAiRepostModel, KeySpamAiModel, KeyTranslateModel]
 export const MIGRATE_AI_SERVICE = 'XF_MIGRATE_AI_SERVICE'
 
 export interface AiServicePreset {
@@ -64,9 +64,15 @@ export function aiServiceMigrationPatch(raw: Record<string, unknown>): Record<st
 }
 
 /** search（AI 转搜索语法）没有单独的模型设置，用公共默认模型 */
-export function resolveAiService(raw: Record<string, unknown>, feature: 'repost' | 'score' | 'search') {
+export function resolveAiService(raw: Record<string, unknown>, feature: 'repost' | 'score' | 'search' | 'translate') {
   const values = { ...raw, ...aiServiceMigrationPatch(raw) }
-  const overrideKey = feature === 'repost' ? KeyAiRepostModel : feature === 'score' ? KeySpamAiModel : null
+  const overrideKey = feature === 'repost'
+    ? KeyAiRepostModel
+    : feature === 'score'
+      ? KeySpamAiModel
+      : feature === 'translate'
+        ? KeyTranslateModel
+        : null
   const override = overrideKey ? String(values[overrideKey] ?? '').trim() : ''
   return {
     baseUrl: String(values[KeyAiServiceBaseUrl] ?? '').trim(),

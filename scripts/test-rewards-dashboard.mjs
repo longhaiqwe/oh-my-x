@@ -24,6 +24,8 @@ try {
   for (const scenario of [
     {name:'monday',width:1280,height:720,monday:true}, {name:'desktop', width:1366,height:768}, {name:'laptop',width:1280,height:720}, {name:'short-screen',width:1366,height:640}, {name:'english-desktop',width:1366,height:768,en:true}, {name:'mobile', width:375},
     {name:'dark', width:1280,dark:true}, {name:'english-mobile',width:360,en:true,active:true}, {name:'active-desktop',width:1280,active:true},
+    {name:'active-zero-desktop',width:1280,active:true,zeroPayout:true},
+    {name:'active-estimate-desktop',width:1280,active:true,estimate:true}, {name:'active-estimate-mobile',width:375,dark:true,active:true,estimate:true},
     {name:'bursty',width:1280,height:720,bursty:true}, {name:'sparse-history',width:1280,height:720,sparse:true}, {name:'empty',width:1280,empty:true}, {name:'partial',width:1280,partial:true},
   ]) {
     const page = await browser.newPage({viewport:{width:scenario.width,height:scenario.height||768},colorScheme:scenario.dark?'dark':'light',acceptDownloads:true})
@@ -31,7 +33,7 @@ try {
     page.on('pageerror', e => errors.push(e.message))
     await page.route('**/*', route => route.request().url().startsWith(origin) || route.request().url().startsWith('blob:') ? route.continue() : route.abort())
     await page.addInitScript(scenario => {
-      const NativeDate = Date, fixed = NativeDate.parse(scenario.monday ? '2026-11-09T03:00:00Z' : '2026-11-12T03:00:00Z')
+      const NativeDate = Date, fixed = NativeDate.parse(scenario.estimate ? '2026-12-16T04:00:00Z' : scenario.monday ? '2026-11-09T03:00:00Z' : '2026-11-12T03:00:00Z')
       class FixedDate extends NativeDate { constructor(...args) { super(...(args.length ? args : [fixed])) } static now() {return fixed} }
       window.Date = FixedDate
       const history = {}, days = {}
@@ -51,9 +53,39 @@ try {
         uiLanguage: scenario.en ? 'en' : 'zh-CN',
         creatorRewardsHistory: JSON.stringify(history),
         impressionsDaily: JSON.stringify({days,updatedAt:fixed}),
-        ...(scenario.active && {
+        ...(scenario.active && !scenario.estimate && !scenario.zeroPayout && {
           creatorRewardsPageState: JSON.stringify({stage:'active',updatedAt:fixed,paidAmount:'$75.00',nextPayoutDate:'2026-11-20'}),
           creatorRewardsPayoutHistory: { '123': { totalCents: 7500, observedAt: fixed, records: [{fromAt:fixed-86400000,observedAt:fixed,changeCents:7500}] } },
+        }),
+        ...(scenario.zeroPayout && {
+          creatorRewardsPageState: JSON.stringify({stage:'active',updatedAt:fixed,paidAmount:'$0.00',nextPayoutDate:'2026-11-20'}),
+          creatorRewardsPayoutHistory: { '123': { totalCents: 0, observedAt: fixed, records: [] } },
+        }),
+        ...(scenario.estimate && {
+          creatorRewardsPageState: JSON.stringify({
+            stage:'active',updatedAt:fixed,paidAmount:'$745.16',nextPayoutDate:'2026-12-18',
+            payouts: [
+              { amount: '$465.16', amountCents: 46516, payoutDate: '2026-12-04' },
+              { amount: '$280.00', amountCents: 28000, payoutDate: '2026-11-20' },
+            ],
+          }),
+          creatorRewardsPayoutHistory: {
+            '123': {
+              totalCents: 74516, observedAt: fixed, records: [],
+              payouts: [
+                { payoutDate: '2026-12-04', amountCents: 46516, periodStart: '2026-11-18', periodEnd: '2026-12-01' },
+                { payoutDate: '2026-11-20', amountCents: 28000, periodStart: '2026-11-04', periodEnd: '2026-11-17' },
+              ],
+              estimates: {
+                '2026-11-18': {
+                  periodStart: '2026-11-18', periodEnd: '2026-12-01', payoutDate: '2026-12-04',
+                  estimatedCents: 43000, verifiedImpressions: 176344, recordedDays: 14,
+                  baselinePeriodStart: '2026-11-04', baselineAmountCents: 28000, baselineVerified: 140000,
+                  updatedAt: fixed - 86400000, frozen: true,
+                },
+              },
+            },
+          },
         }),
         ...(scenario.empty ? {} : {creatorRewardsStats:JSON.stringify({impressionsCount:count,targetImpressionsCount:500000,updatedAt:fixed})}),
       }
@@ -64,6 +96,32 @@ try {
     }, scenario)
     await page.goto(`${origin}/rewards.html`)
     if (scenario.active) {
+      if (scenario.zeroPayout) {
+        await page.locator('.rewards-payout').waitFor()
+        const payoutText = await page.locator('.rewards-payout').innerText()
+        assert.match(payoutText, /\$0\.00/)
+        assert.equal((payoutText.match(/收到首笔实发后/g) || []).length, 1, '首期空状态提示只能出现一次')
+        assert.equal(await page.locator('.rewards-payout dl > div').count(), 2, '无基线时顶部只显示 2 列')
+        await page.screenshot({path:`${output}/${scenario.name}-payouts.png`,fullPage:true})
+        assert.deepEqual(errors,[],scenario.name)
+        reports.push(scenario.name)
+        await page.close()
+        continue
+      }
+      if (scenario.estimate) {
+        const selector = scenario.width < 640 ? '.rewards-payout ul li' : '.payout-table tbody tr'
+        await page.locator(selector).first().waitFor()
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), scenario.name + ' payout table overflow')
+        const payoutText = await page.locator('.rewards-payout').innerText()
+        assert.match(payoutText, /\$745\.16/)
+        assert.match(payoutText, /\+\$35\.16/)
+        assert.equal(await page.locator('.metric-grid').count(), 0)
+        await page.screenshot({path:`${output}/${scenario.name}-payouts.png`,fullPage:true})
+        assert.deepEqual(errors,[],scenario.name)
+        reports.push(scenario.name)
+        await page.close()
+        continue
+      }
       await page.locator('.rewards-payout li').first().waitFor()
       assert.match(await page.locator('.rewards-payout').innerText(), /75\.00/)
       assert.equal(await page.locator('.metric-grid').count(), 0)

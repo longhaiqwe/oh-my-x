@@ -33,19 +33,62 @@ try {
     { name: 'active-mobile', width: 375, active: true, records: true },
     { name: 'active-english-dark', width: 375, active: true, en: true, dark: true },
     { name: 'active-missing', width: 375, active: true, noStats: true },
+    { name: 'active-estimate-mobile', width: 375, active: true, estimate: true },
+    { name: 'active-estimate-dark', width: 375, active: true, estimate: true, en: true, dark: true, belowMin: true },
   ]) {
     const page = await browser.newPage({ viewport: { width: scenario.width, height: 900 }, colorScheme: scenario.dark ? 'dark' : 'light' })
     const errors = []
     page.on('pageerror', err => errors.push(err.message))
     await page.route('**/*', route => route.request().url().startsWith(origin) ? route.continue() : route.abort())
     await page.addInitScript(s => {
+      if (s.estimate) {
+        const NativeDate = Date, fixed = NativeDate.parse('2026-12-16T04:00:00Z')
+        class FixedDate extends NativeDate { constructor(...a) { super(...(a.length ? a : [fixed])) } static now() { return fixed } }
+        window.Date = FixedDate
+      }
       const count = s.count || 494600
       const stats = { impressionsCount: count, impressionsText: `${count / 1000}K`, targetImpressionsCount: 500000, targetImpressionsText: '500K', progressPercent: Math.min(100, Math.round(count / 500000 * 1000) / 10), updatedAt: Date.now() }
+      const estDays = {}
+      if (s.estimate) {
+        const start1 = Date.parse('2026-11-04T00:00:00Z')
+        for (let i = 0; i < 42; i++) {
+          const d = new Date(start1 + i * 86400000).toISOString().slice(0, 10)
+          const verified = i < 14 ? 10000 : i < 28 ? 12596 : s.belowMin ? 700 : 17971
+          estDays[d] = { total: verified * 5, verified }
+        }
+      }
       window.testStore = {
         uiLanguage: s.en ? 'en' : 'zh-CN', popupActiveTab: 'insight',
         ...(!s.noStats && { creatorRewardsStats: JSON.stringify(stats) }),
         ...(s.application && { creatorRewardsPageState: JSON.stringify({ stage: s.review ? 'under_review' : 'application', updatedAt: Date.now() }) }),
-        ...(s.active && { creatorRewardsPageState: JSON.stringify({ stage: 'active', updatedAt: Date.now(), ...(!s.noStats && { paidAmount: s.records ? '$300.00' : '$0.00', nextPayoutDate: '2026-11-20' }) }) }),
+        ...(s.active && !s.estimate && { creatorRewardsPageState: JSON.stringify({ stage: 'active', updatedAt: Date.now(), ...(!s.noStats && { paidAmount: s.records ? '$300.00' : '$0.00', nextPayoutDate: '2026-11-20' }) }) }),
+        ...(s.estimate && {
+          creatorRewardsPageState: JSON.stringify({
+            stage: 'active', updatedAt: Date.now(), paidAmount: '$745.16', nextPayoutDate: '2026-12-18',
+            payouts: [
+              { amount: '$465.16', amountCents: 46516, payoutDate: '2026-12-04' },
+              { amount: '$280.00', amountCents: 28000, payoutDate: '2026-11-20' },
+            ],
+          }),
+          creatorRewardsPayoutHistory: {
+            '123': {
+              totalCents: 74516, observedAt: Date.now(), records: [],
+              payouts: [
+                { payoutDate: '2026-12-04', amountCents: 46516, periodStart: '2026-11-18', periodEnd: '2026-12-01' },
+                { payoutDate: '2026-11-20', amountCents: 28000, periodStart: '2026-11-04', periodEnd: '2026-11-17' },
+              ],
+              estimates: {
+                '2026-11-18': {
+                  periodStart: '2026-11-18', periodEnd: '2026-12-01', payoutDate: '2026-12-04',
+                  estimatedCents: 43000, verifiedImpressions: 176344, recordedDays: 14,
+                  baselinePeriodStart: '2026-11-04', baselineAmountCents: 28000, baselineVerified: 140000,
+                  updatedAt: Date.now() - 86400000, frozen: true,
+                },
+              },
+            },
+          },
+          impressionsDaily: JSON.stringify({ days: estDays, updatedAt: Date.now() }),
+        }),
         ...(s.records && { creatorRewardsPayoutHistory: { '123': { totalCents: 30000, observedAt: Date.now(), records: [4, 3, 2, 1].map(i => ({ fromAt: Date.UTC(2026, 9, i - 1), observedAt: Date.UTC(2026, 9, i), changeCents: 7500 })) } } }),
         creatorRewardsHistory: JSON.stringify({ '2026-11-16': 477000, '2026-11-17': 494600 }),
       }
@@ -70,6 +113,11 @@ try {
       assert.doesNotMatch(body, /还差|to go|申请审核中/)
       if (scenario.noStats) {
         assert.match(await card.innerText(), /累计已发放\s+—\s+下次发放日期\s+—/)
+      } else if (scenario.estimate) {
+        assert.match(body, /\$745\.16/)
+        assert.match(body, scenario.belowMin ? /Below \$30 minimum/ : /下期预估/)
+        assert.match(body, /\+\$35\.16/)
+        assert.equal(await card.locator('time').first().getAttribute('datetime'), '2026-12-18')
       } else {
         assert.match(body, scenario.records ? /\$300\.00/ : /\$0\.00/)
         assert.doesNotMatch(body, /494\.6K|每日计入奖励/)

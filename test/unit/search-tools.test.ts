@@ -1,15 +1,19 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   EMPTY_SEARCH_FILTERS,
+  buildDateRangeTokens,
   buildSearchQuery,
   createSearchLatestTracker,
   filteredSearchHref,
+  formatCompactDate,
   grokAskHref,
   hasSearchFilters,
   latestSearchHref,
   navigateSearchPage,
+  parseIsoDate,
   parseSearchLocation,
   searchHref,
+  shiftIsoDate,
   splitSearchQuery,
 } from '../../shared/search-tools'
 
@@ -26,9 +30,35 @@ describe('splitSearchQuery / buildSearchQuery', () => {
     expect(filters).toEqual(EMPTY_SEARCH_FILTERS)
   })
 
-  it('不认识的语法原样保留，包括筛选条不管的 lang:', () => {
-    expect(splitSearchQuery('a filter:links -filter:retweets since:2026-01-01 lang:zh').terms)
-      .toBe('a filter:links -filter:retweets since:2026-01-01 lang:zh')
+  it('不认识的语法原样保留，包括筛选条不管的 lang: 和非法日期', () => {
+    expect(splitSearchQuery('a filter:links -filter:retweets since:2026-02-30 lang:zh').terms)
+      .toBe('a filter:links -filter:retweets since:2026-02-30 lang:zh')
+  })
+
+  it('拆出并拼回 since:/until: 日期区间，写入 until 时自动加一天以包含结束当天', () => {
+    const { terms, filters } = splitSearchQuery('from:longhaiqwe123 since:2026-09-01 until:2026-09-16')
+    expect(terms).toBe('from:longhaiqwe123')
+    expect(filters).toEqual({ ...EMPTY_SEARCH_FILTERS, startDate: '2026-09-01', endDate: '2026-09-15' })
+    expect(buildSearchQuery(terms, filters)).toBe('from:longhaiqwe123 since:2026-09-01 until:2026-09-16')
+  })
+
+  it('支持单边日期与跨月/跨年日期偏移，倒序起止日期自动交换', () => {
+    expect(buildDateRangeTokens('2026-09-15', '2026-09-01')).toEqual(['since:2026-09-01', 'until:2026-09-16'])
+    expect(buildDateRangeTokens('2026-12-31', '2026-12-31')).toEqual(['since:2026-12-31', 'until:2027-01-01'])
+    expect(buildDateRangeTokens('2026-09-01', null)).toEqual(['since:2026-09-01'])
+    expect(buildDateRangeTokens(null, '2026-02-28')).toEqual(['until:2026-03-01'])
+    expect(parseIsoDate('2024-02-29')).toEqual({ year: 2024, month: 2, day: 29 })
+    expect(parseIsoDate('2026-02-29')).toBeNull()
+    expect(shiftIsoDate('2026-03-01', -1)).toBe('2026-02-28')
+    expect(formatCompactDate('2026-09-01', 2026)).toBe('9/1')
+    expect(formatCompactDate('2025-09-01', 2026)).toBe('2025/9/1')
+  })
+
+  it('日期区间与 within_time 同时存在时以日期区间优先，hasSearchFilters 能识别日期条件', () => {
+    expect(buildSearchQuery('a', { ...EMPTY_SEARCH_FILTERS, time: '7d', startDate: '2026-09-01', endDate: '2026-09-15' }))
+      .toBe('a since:2026-09-01 until:2026-09-16')
+    expect(hasSearchFilters({ ...EMPTY_SEARCH_FILTERS, startDate: '2026-09-01' })).toBe(true)
+    expect(hasSearchFilters({ ...EMPTY_SEARCH_FILTERS, endDate: '2026-09-15' })).toBe(true)
   })
 
   it('同一类语法写了两次时以最后一个为准，拼回去只留一个', () => {

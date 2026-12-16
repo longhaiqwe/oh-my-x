@@ -17,6 +17,7 @@ export function findComposerEditor(root: Element): HTMLElement | null {
 export function findComposerRoots(): HTMLElement[] {
   // ScrollSnap-List 也用于媒体裁剪页，必须以实际发帖编辑器为准。
   const roots = new Set(Array.from(document.querySelectorAll<HTMLElement>(selectors.modalWrapper)).filter(findComposerEditor))
+  const inlineRoots = new Set<HTMLElement>()
   for (const editor of document.querySelectorAll<HTMLElement>('[data-testid^="tweetTextarea"][contenteditable="true"]')) {
     if (editor.closest('[role="dialog"]')) continue
     for (let root = editor.parentElement; root && root !== document.body; root = root.parentElement) {
@@ -24,10 +25,14 @@ export function findComposerRoots(): HTMLElement[] {
       if (root.querySelectorAll('[data-testid^="tweetTextarea"][contenteditable="true"]').length > 1) break
       if (root.querySelector('[data-testid="tweetButtonInline"]')) {
         root.dataset.xfInlineComposer = '1'
+        inlineRoots.add(root)
         roots.add(root)
         break
       }
     }
+  }
+  for (const stale of document.querySelectorAll<HTMLElement>('[data-xf-inline-composer="1"]')) {
+    if (!inlineRoots.has(stale)) delete stale.dataset.xfInlineComposer
   }
   return [...roots]
 }

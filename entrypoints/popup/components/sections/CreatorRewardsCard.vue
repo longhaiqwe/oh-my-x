@@ -28,6 +28,7 @@ import { errorText, hasErrorCode, type TransferableError } from '../../../../sha
 import FeatureCard from '../ui/FeatureCard.vue'
 import HintTooltip from '../ui/HintTooltip.vue'
 import RewardsPayoutPanel from '../../../../shared/components/RewardsPayoutPanel.vue'
+import { needsExtendedImpressionsHistory, toOfficialPayoutEntries } from '../../../../shared/creator-rewards-estimates'
 import { readRewardsAccount, rewardsLedgerFor, type RewardsPayoutLedger } from '../../../../shared/creator-rewards-payouts'
 
 const { t, locale } = useI18n()
@@ -61,6 +62,8 @@ const loading = ref(false)
 const errorMsg = ref<string | null>(null)
 const impressionsError = ref<string | null>(null)
 const pickedDate = ref<string | null>(null)
+/** 本次打开弹窗时最多自动补拉一次历史单笔记录/91天曝光，避免被 10 分钟冷却卡住且绝不循环刷新 */
+let didAutoBackfill = false
 
 // 近 7 天，截至昨天（UTC）：今天的数据还没走完
 const rows = computed(() =>
@@ -202,6 +205,15 @@ async function readStorage() {
 function needsRefresh(): boolean {
   // 进度过了每天 10:30 的分界线、还没记到当天的累计数，或账号分析数据超过一小时
   if (payout.value?.paidAmount && hasPayoutAccount.value && !ledger.value) return true
+  if (
+    payout.value?.paidAmount &&
+    payout.value.paidAmount !== '$0.00' &&
+    hasPayoutAccount.value &&
+    !ledger.value?.payouts?.length &&
+    (!didAutoBackfill || Date.now() - payout.value.updatedAt > IMPRESSIONS_RETRY_MS)
+  ) {
+    return true
+  }
   if (hasPostEligibilityStage.value) {
     if (isCreatorRewardsStale(pageState.value?.updatedAt)) return true
   } else {
@@ -210,6 +222,16 @@ function needsRefresh(): boolean {
   }
   if (!impressions.value) return true
   const age = Date.now() - impressions.value.updatedAt
+  if (payout.value && (!didAutoBackfill || age > IMPRESSIONS_RETRY_MS)) {
+    const knownPayouts = ledger.value?.payouts ?? (payout.value.payouts ? toOfficialPayoutEntries(payout.value.payouts) : undefined)
+    if (knownPayouts?.length && needsExtendedImpressionsHistory({
+      payouts: knownPayouts,
+      impressionsDays: impressions.value.days,
+      coveredFrom: impressions.value.coveredFrom,
+    })) {
+      return true
+    }
+  }
   // 账号分析还没出昨天的数：打开弹窗时补取，10 分钟内最多一次
   if (isImpressionsMissingYesterday(impressions.value) && age > IMPRESSIONS_RETRY_MS) return true
   return age > IMPRESSIONS_MAX_AGE_MS
@@ -258,6 +280,7 @@ async function requestRefresh(): Promise<RefreshResponse | undefined> {
 
 async function silentRefresh() {
   if (loading.value) return
+  didAutoBackfill = true
   try {
     const response = await requestRefresh()
     if (response?.ok) errorMsg.value = null
@@ -387,7 +410,7 @@ onUnmounted(() => browser.storage.onChanged?.removeListener(onStorageChanged))
 
       <div v-if="payout" class="flex flex-col gap-3 p-3 rounded-control bg-sunken-bg">
         <p class="text-sm font-semibold text-text" role="status">{{ t('rewards.active') }}</p>
-        <RewardsPayoutPanel :payout="payout" :ledger="ledger" compact />
+        <RewardsPayoutPanel :payout="payout" :ledger="ledger" :impressions="impressions" compact />
       </div>
 
       <div v-else-if="hasReached" class="rewards-achieved flex flex-col gap-3 p-3 rounded-control bg-sunken-bg" role="status" aria-live="polite">

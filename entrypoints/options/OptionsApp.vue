@@ -44,7 +44,7 @@ function syncTitle(id: FeatureModuleId) {
 watch(locale, () => syncTitle(active.value))
 
 function isDetailHash(id: FeatureModuleId) {
-  return (id === 'layout' && location.hash === '#layout/rewind') ||
+  return (id === 'layout' && (location.hash === '#layout/rewind' || location.hash === '#layout/translate' || location.hash === '#layout/subtitles')) ||
     (id === 'insight' && location.hash === '#insight/audience')
 }
 

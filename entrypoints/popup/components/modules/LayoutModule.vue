@@ -4,14 +4,58 @@ import { getScrollContainer, useSettingsSurface } from '../../modules'
 import SubPage from '../ui/SubPage.vue'
 import RewindCard from '../sections/RewindCard.vue'
 import RewindDetail from '../sections/RewindDetail.vue'
-const surface=useSettingsSurface()
-const rewindPage=ref(surface==='options' && location.hash==='#layout/rewind')
-let overviewScroll=0
-const syncHash=()=>{if(surface==='options')rewindPage.value=location.hash==='#layout/rewind'}
-onMounted(()=>window.addEventListener('hashchange',syncHash))
-onBeforeUnmount(()=>window.removeEventListener('hashchange',syncHash))
-async function openRewind(){overviewScroll=getScrollContainer()?.scrollTop ?? 0;rewindPage.value=true;if(surface==='options')history.replaceState(null,'','#layout/rewind');await nextTick();const el=getScrollContainer();if(el)el.scrollTop=0}
-async function back(){rewindPage.value=false;if(surface==='options')history.replaceState(null,'','#layout');await nextTick();const el=getScrollContainer();if(el)el.scrollTop=overviewScroll;document.querySelector<HTMLElement>('[data-details-for="rewind"]')?.focus({preventScroll:true})}
+import ImmersiveTranslateCard from '../sections/ImmersiveTranslateCard.vue'
+import ImmersiveTranslateDetail from '../sections/ImmersiveTranslateDetail.vue'
+import VideoSubtitlesCard from '../sections/VideoSubtitlesCard.vue'
+import VideoSubtitlesDetail from '../sections/VideoSubtitlesDetail.vue'
+
+type LayoutSubPage = 'rewind' | 'translate' | 'subtitles' | null
+
+const surface = useSettingsSurface()
+function readSubPage(): LayoutSubPage {
+  if (surface !== 'options') return null
+  if (location.hash === '#layout/rewind') return 'rewind'
+  if (location.hash === '#layout/translate') return 'translate'
+  if (location.hash === '#layout/subtitles') return 'subtitles'
+  return null
+}
+
+const activeSubPage = ref<LayoutSubPage>(readSubPage())
+let overviewScroll = 0
+const syncHash = () => {
+  if (surface === 'options') activeSubPage.value = readSubPage()
+}
+onMounted(() => window.addEventListener('hashchange', syncHash))
+onBeforeUnmount(() => window.removeEventListener('hashchange', syncHash))
+
+async function openSubPage(page: Exclude<LayoutSubPage, null>) {
+  overviewScroll = getScrollContainer()?.scrollTop ?? 0
+  activeSubPage.value = page
+  if (surface === 'options') history.replaceState(null, '', `#layout/${page}`)
+  await nextTick()
+  const el = getScrollContainer()
+  if (el) el.scrollTop = 0
+}
+
+const DETAIL_TRIGGER_IDS: Record<Exclude<LayoutSubPage, null>, string> = {
+  rewind: 'rewind',
+  translate: 'immersiveTranslate',
+  subtitles: 'videoSubtitles',
+}
+
+async function back() {
+  const closed = activeSubPage.value
+  activeSubPage.value = null
+  if (surface === 'options') history.replaceState(null, '', '#layout')
+  await nextTick()
+  const el = getScrollContainer()
+  if (el) el.scrollTop = overviewScroll
+  if (closed) {
+    document
+      .querySelector<HTMLElement>(`[data-details-for="${DETAIL_TRIGGER_IDS[closed]}"]`)
+      ?.focus({ preventScroll: true })
+  }
+}
 
 import {
  KeyTweetButton, KeySidebarColumn, KeyArticleToc, KeyTimelineWidth, KeyNavigationWidth,
@@ -31,7 +75,9 @@ const { t, featureText, moduleText } = useI18n()
 </script>
 
 <template>
- <SubPage v-if="rewindPage" :parent-title="moduleText('layout','title')" :title="t('feature.rewind.label')" @back="back"><RewindDetail /></SubPage>
+ <SubPage v-if="activeSubPage === 'rewind'" :parent-title="moduleText('layout','title')" :title="t('feature.rewind.label')" @back="back"><RewindDetail /></SubPage>
+ <SubPage v-else-if="activeSubPage === 'translate'" :parent-title="moduleText('layout','title')" :title="t('feature.immersiveTranslate.label')" @back="back"><ImmersiveTranslateDetail /></SubPage>
+ <SubPage v-else-if="activeSubPage === 'subtitles'" :parent-title="moduleText('layout','title')" :title="t('feature.videoSubtitles.label')" @back="back"><VideoSubtitlesDetail /></SubPage>
  <section v-else class="flex flex-col gap-4">
   <ModuleHeader module-id="layout" />
 
@@ -69,7 +115,9 @@ const { t, featureText, moduleText } = useI18n()
    </FeatureCard>
   </FeatureList>
 
-  <RewindCard @open="openRewind" />
+  <RewindCard @open="openSubPage('rewind')" />
+  <ImmersiveTranslateCard @open="openSubPage('translate')" />
+  <VideoSubtitlesCard @open="openSubPage('subtitles')" />
 
   <GroupLabel>{{ t('layout.groupSearch') }}</GroupLabel>
   <FeatureList>

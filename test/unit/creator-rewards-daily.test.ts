@@ -207,10 +207,17 @@ describe('存储解析与合并', () => {
   it('mergeImpressionsDays 新数据覆盖旧数据，只留 120 条日记录', () => {
     const days: Record<string, { total: number; verified: number }> = {}
     for (let i = 0; i < 125; i++) days[shiftDateKey('2026-09-01', i)] = { total: i, verified: 0 }
-    const merged = mergeImpressionsDays({ days, updatedAt: 1 }, { '2026-10-05': { total: 99, verified: 9 } }, 2)
+    const merged = mergeImpressionsDays({ days, updatedAt: 1, coveredFrom: '2026-08-01' }, { '2026-10-05': { total: 99, verified: 9 } }, 2, '2026-09-01')
     expect(Object.keys(merged.days)).toHaveLength(120)
     expect(merged.days['2026-10-05']).toEqual({ total: 99, verified: 9 })
     expect(merged.updatedAt).toBe(2)
+    // 超出 120 条被裁剪后，coveredFrom 钳位到最早保留日 2026-09-06
+    expect(merged.coveredFrom).toBe('2026-09-06')
+
+    // 未满 120 条时，多次请求取更早的 coveredFrom
+    const kept = mergeImpressionsDays({ days: { '2026-12-01': { total: 10, verified: 5 } }, updatedAt: 1, coveredFrom: '2026-11-18' }, { '2026-12-02': { total: 20, verified: 8 } }, 2, '2026-09-17')
+    expect(kept.coveredFrom).toBe('2026-09-17')
+    expect(parseImpressionsCache(JSON.stringify(kept))?.coveredFrom).toBe('2026-09-17')
   })
 
   it('persistCreatorRewardsStats 同时写最新读数和每日记录', async () => {

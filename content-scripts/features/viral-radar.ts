@@ -24,6 +24,12 @@ import {
   formatVelocityBadge,
   type TweetVelocityCategory,
 } from '../../shared/viral-radar-parser'
+import { getTweetViewOwnerIds } from '../../shared/view-interceptor'
+import {
+  findLikeAnchorSlot,
+  findOwnActionGroup,
+  getCachedTweetViews,
+} from './view-counter'
 
 const TWEET_SELECTOR = 'article[data-testid="tweet"]'
 const ARTICLE_READER_SELECTOR = '[data-testid="twitterArticleReadView"]'
@@ -168,6 +174,13 @@ export function ensureViralRadarStyles() {
       flex-shrink: 0 !important;
       margin-left: 6px !important;
     }
+
+    .xf-viral-standalone-slot {
+      display: flex;
+      align-items: center;
+      flex: 1 0 auto;
+      min-width: fit-content;
+    }
   `
   document.head.appendChild(styleEl)
 }
@@ -175,6 +188,7 @@ export function ensureViralRadarStyles() {
 export function cleanupViralRadar() {
   observeArticleAnalytics(null)
   document.querySelectorAll('[data-xf-viral-badge]').forEach((el) => el.remove())
+  document.querySelectorAll('[data-xf-viral-slot]').forEach((el) => el.remove())
   document.querySelectorAll('[data-xf-viral-highlight]').forEach((el) => {
     el.removeAttribute('data-xf-viral-highlight')
     el.removeAttribute('data-xf-viral-style')
@@ -187,9 +201,11 @@ export function cleanupViralRadar() {
 
 /**
  * 提取推文唯一身份标识，用于幂等判定（避免同一推文被高频轮询反复处理）。
- * 优先用 statusId；推文未带 status 链接时回退到 time[datetime]。
+ * 优先按归属规则取本帖 statusId（跳过嵌套引用帖），推文未带链接时回退到 time[datetime]。
  */
 function getTweetKey(article: HTMLElement): string {
+  const ownerId = getTweetViewOwnerIds(article)[0]
+  if (ownerId) return ownerId
   const link = article.querySelector<HTMLAnchorElement>('a[href*="/status/"]')
   if (link) {
     const matched = link.getAttribute('href')?.match(/\/status\/(\d+)/)
@@ -271,25 +287,42 @@ export async function runViralRadar(force = false) {
       if (commentCounter > 10) {
         const existingBadge = article.querySelector<HTMLElement>('[data-xf-viral-badge="1"]')
         if (existingBadge) existingBadge.remove()
+        article.querySelector<HTMLElement>('[data-xf-viral-slot="1"]')?.remove()
         article.removeAttribute('data-xf-viral-highlight')
         return
       }
     }
 
-    // 时间线维持首算缓存。长文浏览量会分批到达，且 X 会重建挂载节点，需要核对当前显示。
-    const articleStatusId = article === readerTweet ? statusId : undefined
-    const key = articleStatusId ? `article:${articleStatusId}` : getTweetKey(article)
-    if (!force && !articleStatusId && key && article.dataset.xfViralKey === key) return
-
     // 长文只使用当前主帖的浏览量入口，避免拿正文里的引用帖来算流速。
+    const articleStatusId = article === readerTweet ? statusId : undefined
     if (articleStatusId && !readerAnalytics) return
     const analytics = articleStatusId ? readerAnalytics : null
-    const views = extractTweetViews(article, analytics ?? undefined)
+    const baseKey = articleStatusId ? `article:${articleStatusId}` : getTweetKey(article)
+    const views =
+      extractTweetViews(article, analytics ?? undefined) ??
+      (articleStatusId ? null : getCachedTweetViews(article))
     const publishTime = extractTweetPublishTime(article, articleStatusId)
 
     if (views === null || publishTime === null || (articleStatusId && publishTime > now)) {
+      const prevBaseKey = article.dataset.xfViralKey?.split('|', 1)[0]
+      if (baseKey && prevBaseKey && prevBaseKey !== baseKey) {
+        ;(analytics ?? article).querySelector<HTMLElement>('[data-xf-viral-badge="1"]')?.remove()
+        article.querySelector<HTMLElement>('[data-xf-viral-slot="1"]')?.remove()
+        article.removeAttribute('data-xf-viral-highlight')
+        article.removeAttribute('data-xf-viral-style')
+        delete article.dataset.xfViralKey
+      }
       return
     }
+
+    // 状态键纳入实际解析出的曝光数、分钟级时间桶与徽章存在状态：
+    // 既能在 X 原生数字实时刷新、页面久置时间推进或节点重建后立刻重算，也能在同一分钟内无变更时直接跳过。
+    const injectedViewLink = article.querySelector<HTMLElement>('[data-xf-view-count-link="1"]')
+    let badgeContainer = (analytics ?? article).querySelector<HTMLElement>('[data-xf-viral-badge="1"]')
+    const timeBucket = Math.floor(now / 60_000)
+    const statePrefix = baseKey ? `${baseKey}|${views}|${injectedViewLink ? '1' : '0'}|${timeBucket}` : ''
+    const currentStateKey = statePrefix ? `${statePrefix}|${badgeContainer ? '1' : '0'}` : ''
+    if (!force && !articleStatusId && currentStateKey && article.dataset.xfViralKey === currentStateKey) return
 
     const velocity = calculateTweetVelocity(views, publishTime, now)
     const level: TweetVelocityCategory = classifyTweetVelocity(
@@ -314,12 +347,13 @@ export async function runViralRadar(force = false) {
 
     // 2. 标签处理（仅当「标签」开关开启且该级别已勾选时展示）
     const shouldShowBadge = showBadge && levelEnabled
-    let badgeContainer = (analytics ?? article).querySelector<HTMLElement>('[data-xf-viral-badge="1"]')
+    const standaloneSlot = article.querySelector<HTMLElement>('[data-xf-viral-slot="1"]')
 
     if (!shouldShowBadge) {
       if (badgeContainer) badgeContainer.remove()
+      if (standaloneSlot) standaloneSlot.remove()
       // 即使不展示徽章也标记为已处理：该推文的「不展示」结论同样无需每轮重算
-      if (key) article.dataset.xfViralKey = key
+      if (statePrefix) article.dataset.xfViralKey = `${statePrefix}|0`
       return
     }
 
@@ -338,41 +372,62 @@ export async function runViralRadar(force = false) {
     const badgeClass = `x-focus-velocity-badge x-focus-velocity-badge--${level}${articleStatusId ? ' x-focus-velocity-badge--article' : ''}`
     if (badgeContainer.className !== badgeClass) badgeContainer.className = badgeClass
 
-    // 挂载到推文底部数据条的「观看量 / 分析」按钮（即观看量位置）。
-    // - 主页（自己 / 他人）会同时渲染 .xf-stat-ratio-badge：速度徽章紧贴其右侧；
-    // - 信息流 / 推荐推文没有 stat-ratio 徽章：直接挂在观看量按钮内。
-    // 字号 / 尺寸与 stat-ratio 徽章保持一致，视觉上像同一组。
-    const countsGroup = article.querySelector<HTMLElement>('[role="group"][id*="id__"]:only-child')
-    // 详情页主帖的操作栏没有浏览量按钮，浏览量链接在时间那一行
+    // 挂载到推文底部数据条的「观看量 / 分析」按钮（兼容原生链接和本扩展补回的曝光按钮）。
+    // 若用户关闭了「浏览量」显示且 X 隐藏了原生入口，则挂到喜欢按钮右侧的独立槽位。
+    const countsGroup =
+      findOwnActionGroup(article) ??
+      article.querySelector<HTMLElement>('[role="group"][id*="id__"]:only-child')
     const analyticsBtn =
       analytics ||
-      countsGroup?.querySelector<HTMLElement>('a[href*="/analytics"]') ||
-      article.querySelector<HTMLElement>('a[href*="/analytics"]')
+      countsGroup?.querySelector<HTMLElement>('a[href*="/analytics"], [data-xf-view-count-link="1"]') ||
+      article.querySelector<HTMLElement>('a[href*="/analytics"]:not([data-testid="twitterArticleRichTextView"] *)')
 
-    if (!analyticsBtn) {
-      // 该推文没有观看量入口：清理残留徽章后跳过，避免错位
-      badgeContainer.remove()
-      // 无 analytics 入口的推文通常不会异步补出该按钮，同样标记为已处理，避免每轮空跑
-      if (key) article.dataset.xfViralKey = key
-      return
-    }
+    if (analyticsBtn) {
+      if (standaloneSlot) standaloneSlot.remove()
 
-    // 与 stat-ratio 徽章共用同一挂载容器，保证并排显示。
-    // 关键：必须落在 .css-146c3p1（行内文本节点）里，才能和观看量数字 / stat-ratio 徽章左右排布；
-    //       不能落到 app-text-transition-container 的父元素——那是 flex 列容器，会把徽章换行成上下布局。
-    const ratioBadge = analyticsBtn.querySelector<HTMLElement>('.xf-stat-ratio-badge')
-    const container: HTMLElement =
-      (ratioBadge?.parentElement as HTMLElement | undefined) ||
-      (analyticsBtn.querySelector('.css-146c3p1') as HTMLElement | null) ||
-      analyticsBtn
+      // 与 stat-ratio 徽章共用同一挂载容器，保证并排显示。
+      // 关键：必须落在 .css-146c3p1（行内文本节点）里，才能和观看量数字 / stat-ratio 徽章左右排布；
+      //       不能落到 app-text-transition-container 的父元素——那是 flex 列容器，会把徽章换行成上下布局。
+      const ratioBadge = analyticsBtn.querySelector<HTMLElement>('.xf-stat-ratio-badge')
+      const container: HTMLElement =
+        (ratioBadge?.parentElement as HTMLElement | undefined) ||
+        (analyticsBtn.querySelector('.css-146c3p1') as HTMLElement | null) ||
+        analyticsBtn
 
-    // 仅在位置不正确时才移动节点，避免高频轮询下反复写入 DOM 引发的抖动
-    if (ratioBadge) {
-      if (badgeContainer.parentElement !== container || badgeContainer.previousElementSibling !== ratioBadge) {
-        ratioBadge.after(badgeContainer)
+      // 仅在位置不正确时才移动节点，避免高频轮询下反复写入 DOM 引发的抖动
+      if (ratioBadge) {
+        if (badgeContainer.parentElement !== container || badgeContainer.previousElementSibling !== ratioBadge) {
+          ratioBadge.after(badgeContainer)
+        }
+      } else if (badgeContainer.parentElement !== container) {
+        container.appendChild(badgeContainer)
       }
-    } else if (badgeContainer.parentElement !== container) {
-      container.appendChild(badgeContainer)
+    } else if (!articleStatusId && countsGroup) {
+      const anchorSlot = findLikeAnchorSlot(countsGroup)
+      if (!anchorSlot) {
+        badgeContainer.remove()
+        if (standaloneSlot) standaloneSlot.remove()
+        if (statePrefix) article.dataset.xfViralKey = `${statePrefix}|0`
+        return
+      }
+      let slot = standaloneSlot
+      if (!slot) {
+        slot = document.createElement('div')
+        slot.className = 'xf-viral-standalone-slot r-13awgt0'
+        slot.setAttribute('data-xf-viral-slot', '1')
+      }
+      if (slot.parentElement !== countsGroup || slot.previousElementSibling !== anchorSlot) {
+        anchorSlot.after(slot)
+      }
+      if (badgeContainer.parentElement !== slot) {
+        slot.appendChild(badgeContainer)
+      }
+    } else {
+      // 该推文没有挂载位置：清理残留徽章后跳过，避免错位
+      badgeContainer.remove()
+      if (standaloneSlot) standaloneSlot.remove()
+      if (statePrefix) article.dataset.xfViralKey = `${statePrefix}|0`
+      return
     }
 
     // 设置 Hover 提示 (e.g. "121,756 次浏览 · 🔥 12.5万/h")
@@ -380,7 +435,7 @@ export async function runViralRadar(force = false) {
     if (badgeContainer.title !== title) badgeContainer.title = title
     if (badgeContainer.textContent !== labelText) badgeContainer.textContent = labelText
 
-    // 标记该推文已处理（携带身份 key），后续轮询命中即跳过，除非 force 或换了推文
-    if (key) article.dataset.xfViralKey = key
+    // 标记该推文已处理（携带身份与曝光状态 key），后续轮询命中即跳过，除非数据或开关变化
+    if (statePrefix) article.dataset.xfViralKey = `${statePrefix}|1`
   })
 }

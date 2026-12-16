@@ -1,6 +1,7 @@
 /**
  * 爆款雷达 - 推文流速（Impressions Velocity）解析与分类算法
  */
+import { getTweetViewOwnerIds } from './view-interceptor'
 
 export type TweetVelocityCategory = 'normal' | 'potential' | 'viral'
 
@@ -49,18 +50,66 @@ export function parseNumberWithSuffix(str: string): number | null {
   return null
 }
 
+const NESTED_VIEW_BOUNDARY =
+  'article[data-testid="tweet"], div[role="link"], [data-testid="tweetText"], [data-testid="twitterArticleRichTextView"]'
+
+function belongsToArticle(el: Element, article: Element): boolean {
+  const boundary = el.closest(NESTED_VIEW_BOUNDARY)
+  return !boundary || boundary.contains(article)
+}
+
+function queryOwnFirst(article: Element, selector: string): HTMLElement | null {
+  const list = article.querySelectorAll<HTMLElement>(selector)
+  for (const el of Array.from(list)) {
+    if (belongsToArticle(el, article)) return el
+  }
+  return null
+}
+
+const INJECTED_BADGE_SELECTOR = '[data-xf-viral-badge], .xf-stat-ratio-badge'
+
+/**
+ * 读取原生浏览量入口中的当前展示文本。
+ * X 在实时刷新数字时会在同一溢出隐藏容器内并排渲染旧数字节点（无 testid）和
+ * 新数字节点（[data-testid="app-text-transition-container"]）约 300ms；
+ * 直接读整个链接的 textContent 会把旧新数字粘在一起（如 "628" + "637" -> 628637），
+ * 因此存在动画容器时只读动画容器内的当前数字。
+ */
+function readNativeAnalyticsText(el: HTMLElement): string {
+  const transitionEl = el.querySelector<HTMLElement>('[data-testid="app-text-transition-container"]')
+  if (transitionEl) {
+    if (!transitionEl.querySelector(INJECTED_BADGE_SELECTOR)) {
+      return transitionEl.textContent || ''
+    }
+    const cloned = transitionEl.cloneNode(true) as HTMLElement
+    cloned.querySelectorAll(INJECTED_BADGE_SELECTOR).forEach((badge) => badge.remove())
+    return cloned.textContent || ''
+  }
+
+  const cloned = el.cloneNode(true) as HTMLElement
+  cloned.querySelectorAll(INJECTED_BADGE_SELECTOR).forEach((badge) => badge.remove())
+  return cloned.textContent || ''
+}
+
 /**
  * 从 article[data-testid="tweet"] 中提取浏览量（Impressions / Views）
  */
 export function extractTweetViews(article: HTMLElement, knownAnalyticsLink?: HTMLElement): number | null {
   const analyticsLink =
     knownAnalyticsLink ||
-    article.querySelector<HTMLElement>('a[href*="/analytics"]') ||
-    article.querySelector<HTMLElement>('[data-testid="analytics"]') ||
-    article.querySelector<HTMLElement>('a[aria-label*="View" i]') ||
-    article.querySelector<HTMLElement>('a[aria-label*="浏览"]') ||
-    article.querySelector<HTMLElement>('a[aria-label*="查看"]')
+    queryOwnFirst(article, 'a[href*="/analytics"]') ||
+    queryOwnFirst(article, '[data-xf-view-count-link="1"]') ||
+    queryOwnFirst(article, '[data-testid="analytics"]') ||
+    queryOwnFirst(article, 'a[aria-label*="View" i]') ||
+    queryOwnFirst(article, 'a[aria-label*="浏览"]') ||
+    queryOwnFirst(article, 'a[aria-label*="查看"]')
   if (analyticsLink) {
+    // 扩展补回的曝光按钮直接携带精确整数，优先读取避免缩写误差
+    const exactVal = analyticsLink.getAttribute('data-xf-view-count-value')
+    if (exactVal !== null && /^\d+$/.test(exactVal)) {
+      return Number.parseInt(exactVal, 10)
+    }
+
     // 优先检查 aria-label
     const ariaLabel = analyticsLink.getAttribute('aria-label')
     if (ariaLabel) {
@@ -68,10 +117,8 @@ export function extractTweetViews(article: HTMLElement, knownAnalyticsLink?: HTM
       if (parsed !== null) return parsed
     }
 
-    // 数字旁会有本扩展注入的流速和比例提示，先排除，避免把 1k/h 误当成 1,000 次浏览。
-    const nativeAnalytics = analyticsLink.cloneNode(true) as HTMLElement
-    nativeAnalytics.querySelectorAll('[data-xf-viral-badge], .xf-stat-ratio-badge').forEach((badge) => badge.remove())
-    const text = nativeAnalytics.textContent
+    // 排除扩展注入徽章与 X 数字过渡动画中的旧数字节点，避免拼接误读。
+    const text = readNativeAnalyticsText(analyticsLink)
     if (text) {
       const parsed = parseNumberWithSuffix(text)
       if (parsed !== null) return parsed
@@ -83,16 +130,33 @@ export function extractTweetViews(article: HTMLElement, knownAnalyticsLink?: HTM
   // 备选方案：在 article 内部查找可能显示 Views 的链接元素
   const statusLinks = article.querySelectorAll<HTMLAnchorElement>('a[href*="/status/"]')
   for (const link of Array.from(statusLinks)) {
+    if (!belongsToArticle(link, article)) continue
     const aria = link.getAttribute('aria-label') || ''
     if (aria.includes('View') || aria.includes('view') || aria.includes('浏览') || aria.includes('查看')) {
       const parsed = parseNumberWithSuffix(aria)
       if (parsed !== null) return parsed
     }
-    const text = link.textContent || ''
-    if (text.includes('View') || text.includes('view') || text.includes('浏览') || text.includes('查看')) {
-      const parsed = parseNumberWithSuffix(text)
+    const clone = link.cloneNode(true) as HTMLElement
+    clone.querySelectorAll(INJECTED_BADGE_SELECTOR).forEach((badge) => badge.remove())
+    const fullText = clone.textContent || ''
+    if (fullText.includes('View') || fullText.includes('view') || fullText.includes('浏览') || fullText.includes('查看')) {
+      const transitionEl = clone.querySelector<HTMLElement>('[data-testid="app-text-transition-container"]')
+      const parsed = parseNumberWithSuffix(transitionEl ? transitionEl.textContent || '' : fullText)
       if (parsed !== null) return parsed
     }
+  }
+
+  // 列表页无原生曝光链接时，直接回退到 MAIN world 拦截器标注的精确曝光数
+  const annotatedViews = article.getAttribute('data-xf-view-count')
+  if (annotatedViews !== null && /^\d+$/.test(annotatedViews)) {
+    const annotatedId = article.getAttribute('data-xf-view-tweet-id')
+    if (annotatedId) {
+      const ownerIds = getTweetViewOwnerIds(article)
+      if (ownerIds.length > 0 && !ownerIds.includes(annotatedId)) {
+        return null
+      }
+    }
+    return Number.parseInt(annotatedViews, 10)
   }
 
   return null
@@ -104,10 +168,11 @@ export function extractTweetViews(article: HTMLElement, knownAnalyticsLink?: HTM
  */
 export function extractTweetPublishTime(article: HTMLElement, detailStatusId?: string): number | null {
   if (detailStatusId && !/^[1-9]\d{17,18}$/.test(detailStatusId)) return null
-  // 本帖的时间包在指向帖子的链接里；引用帖的时间不在链接里，详情页上它排在本帖时间前面
+  // 本帖的时间包在指向帖子的链接里；跳过嵌套引用帖与正文内的时间节点
   const timeEl = detailStatusId
     ? article.querySelector(`a[href$="/status/${detailStatusId}"] time[datetime]`)
-    : article.querySelector('a[href*="/status/"] time[datetime]') || article.querySelector('time[datetime]')
+    : queryOwnFirst(article, 'a[href*="/status/"] time[datetime]') ||
+      queryOwnFirst(article, 'time[datetime]')
   const ts = Date.parse(timeEl?.getAttribute('datetime') || '')
   if (!Number.isNaN(ts)) return ts
 

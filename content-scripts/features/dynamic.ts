@@ -10,6 +10,7 @@ import {
   KeyStatRatioEnabled,
   KeyHighlightNonFollowers,
   KeyScheduledPanorama,
+  KeyViewCount,
   KeyBookmarkCount,
   KeyMediaDownload,
   KeyComposerMediaGrid,
@@ -27,6 +28,7 @@ import {
 import { syncRadarPageMarker } from '../options/radar'
 import { ensureCreatorNavEntries } from '../options/creator-nav'
 import { addComposerInsertLinkButton } from '../options/composer'
+import { updateReplyComposerVisibility } from '../options/composer-reply-visibility'
 import { updateVoiceReplyComposers } from '../options/voice-reply'
 import { updateChatOwnPosts } from '../options/chat-own-posts'
 import { setComposerMediaGridEnabled, updateComposerMediaGrids } from '../options/composer-media'
@@ -45,6 +47,7 @@ import { updateArticleToc } from './article-toc'
 import { runQuickListFeature } from './quick-list'
 import { updateReplyAssistant } from './reply-assistant'
 import { setBookmarkCountEnabled, updateBookmarkCounters } from './bookmark-counter'
+import { setViewCountEnabled, updateViewCounters } from './view-counter'
 import { updateQuickInteraction } from './quick-interaction'
 import { updateUserFollowerBadges } from './user-followers'
 import { updateAiRepostComposerButton } from './ai-repost'
@@ -66,6 +69,7 @@ let cachedTweetSettings: {
   targetHandle: string
   ratioEnabled: boolean
   highlightNonFollowers: string
+  viewCount: boolean
   bookmarkCount: boolean
   mediaDownload: boolean
 } | null = null
@@ -90,6 +94,7 @@ async function getCachedTweetSettings() {
       KeyStatRatioTargetHandle,
       KeyStatRatioEnabled,
       KeyHighlightNonFollowers,
+      KeyViewCount,
       KeyBookmarkCount,
       KeyMediaDownload,
     ])
@@ -98,9 +103,10 @@ async function getCachedTweetSettings() {
       ? (data[KeyStatRatioTargetHandle] as string).trim()
       : '*'
     const highlightNonFollowers = String(data?.[KeyHighlightNonFollowers] ?? 'on')
+    const viewCount = data?.[KeyViewCount] !== 'off'
     const bookmarkCount = data?.[KeyBookmarkCount] !== 'off'
     const mediaDownload = data?.[KeyMediaDownload] !== 'off'
-    cachedTweetSettings = { targetHandle, ratioEnabled, highlightNonFollowers, bookmarkCount, mediaDownload }
+    cachedTweetSettings = { targetHandle, ratioEnabled, highlightNonFollowers, viewCount, bookmarkCount, mediaDownload }
   }
   return cachedTweetSettings
 }
@@ -124,7 +130,9 @@ export const dynamicFeatures = {
           // 先读开关再注入，关闭状态下不会先画出来再移除
           const s = await getCachedTweetSettings()
           setMediaDownloadEnabled(s.mediaDownload)
+          setViewCountEnabled(s.viewCount)
           setBookmarkCountEnabled(s.bookmarkCount)
+          updateViewCounters()
           addMediaDownloadButtons()
           // 推文操作按钮（选词/名单）独立于 spam 过滤器生命周期注入：
           // dynamic observer 总是运行，即使用户关闭净化，新推文上仍会出现这些按钮。
@@ -158,7 +166,8 @@ export const dynamicFeatures = {
           updateChatOwnPosts()
           setComposerMediaGridEnabled(await getCachedComposerMediaGrid())
           updateComposerMediaGrids()
-          void updateAiRepostComposerButton()
+          updateReplyComposerVisibility()
+          void updateAiRepostComposerButton().finally(() => updateReplyComposerVisibility())
           updateArticleToc()
           updateBookmarkCounters()
         }

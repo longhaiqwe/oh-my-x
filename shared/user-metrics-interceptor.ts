@@ -16,16 +16,16 @@ export interface UserMetrics {
  */
 export function isUserOrTimelineUrl(url: string): boolean {
   if (!url) return false
-  const lower = url.toLowerCase()
-  if (lower.includes('scheduled')) return false
-  if (lower.includes('settings') || lower.includes('config') || lower.includes('badge')) return false
+  const pathOnly = url.split(/[?#]/, 1)[0].toLowerCase()
+  if (pathOnly.includes('scheduled')) return false
+  if (pathOnly.includes('settings') || pathOnly.includes('config') || pathOnly.includes('badge')) return false
 
-  if (lower.includes('/graphql/')) return true
+  if (pathOnly.includes('/graphql/')) return true
   if (
-    lower.includes('/1.1/users/') ||
-    lower.includes('/1.1/friends/') ||
-    lower.includes('/1.1/followers/') ||
-    lower.includes('/2/users')
+    pathOnly.includes('/1.1/users/') ||
+    pathOnly.includes('/1.1/friends/') ||
+    pathOnly.includes('/1.1/followers/') ||
+    pathOnly.includes('/2/users')
   ) {
     return true
   }

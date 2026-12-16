@@ -75,6 +75,7 @@ import {
   KeyQuickInteraction,
   KeyQuickInteractionDock,
   KeyUserFollowerCount,
+  KeyViewCount,
   KeyBookmarkCount,
   KeyMediaDownload,
   KeyAiRepostEnabled,
@@ -88,6 +89,28 @@ import {
   KeyAiRepostOptionA,
   KeyAiRepostOptionB,
   KeyAiRepostStyles,
+  KeyTranslateTweetEnabled,
+  KeyTranslateTweetAuto,
+  KeyTranslateTweetMode,
+  KeyTranslateParagraphEnabled,
+  KeyTranslateParagraphAuto,
+  KeyTranslateArticleStudioEnabled,
+  KeyTranslateTargetLang,
+  KeyTranslateModel,
+  KeySubtitleEnabled,
+  KeySubtitleDisplayMode,
+  KeySubtitleAutoTranslate,
+  KeySubtitlePreparationMode,
+  KeySubtitleFontSize,
+  KeySubtitleBgOpacity,
+  KeySubtitleSourceLang,
+  KeyAsrEnabled,
+  KeyAsrProvider,
+  KeyAsrApiKey,
+  KeyAsrApiKeyProvider,
+  KeyAsrApiHost,
+  KeyAsrModel,
+  KeyAsrChunkSeconds,
   allSettingsKeys,
   defaultPreferences,
 } from '../storage-keys'
@@ -102,6 +125,12 @@ export type TweetFilterAction = 'collapse' | 'hide'
 export type UserFollowerCountMode = 'all' | 'list' | 'off'
 /** AI 打分的自动判断范围：只我的帖子 / 所有对话页 / 不自动 */
 export type SpamAiAutoScope = 'own' | 'all' | 'off'
+export type TranslateTweetMode = 'bilingual' | 'target-only'
+export type TranslateTargetLang = 'zh-CN' | 'zh-TW' | 'ja' | 'ko' | 'en'
+export type SubtitleDisplayMode = 'bilingual' | 'target-only' | 'source-only'
+export type SubtitlePreparationModeSetting = 'complete' | 'realtime'
+export type SubtitleSourceLang = 'auto' | 'en' | 'zh' | 'ja' | 'ko'
+export type AsrProviderSetting = 'groq' | 'openai' | 'openrouter'
 
 export interface ExtensionSettings {
   [KeyAudienceEnabled]: ToggleValue
@@ -180,6 +209,7 @@ export interface ExtensionSettings {
   [KeyFavoriteBloggersEnabled]: ToggleValue
   [KeyQuickInteraction]: ToggleValue
   [KeyQuickInteractionDock]: ToggleValue
+  [KeyViewCount]: ToggleValue
   [KeyBookmarkCount]: ToggleValue
   [KeyMediaDownload]: ToggleValue
   [KeyUserFollowerCount]: UserFollowerCountMode
@@ -194,6 +224,28 @@ export interface ExtensionSettings {
   [KeyAiRepostOptionA]: string
   [KeyAiRepostOptionB]: string
   [KeyAiRepostStyles]: string
+  [KeyTranslateTweetEnabled]: ToggleValue
+  [KeyTranslateTweetAuto]: ToggleValue
+  [KeyTranslateTweetMode]: TranslateTweetMode
+  [KeyTranslateParagraphEnabled]: ToggleValue
+  [KeyTranslateParagraphAuto]: ToggleValue
+  [KeyTranslateArticleStudioEnabled]: ToggleValue
+  [KeyTranslateTargetLang]: TranslateTargetLang
+  [KeyTranslateModel]: string
+  [KeySubtitleEnabled]: ToggleValue
+  [KeySubtitleDisplayMode]: SubtitleDisplayMode
+  [KeySubtitleAutoTranslate]: ToggleValue
+  [KeySubtitlePreparationMode]: SubtitlePreparationModeSetting
+  [KeySubtitleFontSize]: number
+  [KeySubtitleBgOpacity]: number
+  [KeySubtitleSourceLang]: SubtitleSourceLang
+  [KeyAsrEnabled]: ToggleValue
+  [KeyAsrProvider]: AsrProviderSetting
+  [KeyAsrApiKey]: string
+  [KeyAsrApiKeyProvider]: string
+  [KeyAsrApiHost]: string
+  [KeyAsrModel]: string
+  [KeyAsrChunkSeconds]: number
 }
 
 export type SettingsPatch = Partial<Record<keyof ExtensionSettings, unknown>>
@@ -251,9 +303,18 @@ const TOGGLE_KEYS = new Set<string>([
   KeyFavoriteBloggersEnabled,
   KeyQuickInteraction,
   KeyQuickInteractionDock,
+  KeyViewCount,
   KeyBookmarkCount,
   KeyMediaDownload,
   KeyAiRepostEnabled,
+  KeyTranslateTweetEnabled,
+  KeyTranslateTweetAuto,
+  KeyTranslateParagraphEnabled,
+  KeyTranslateParagraphAuto,
+  KeyTranslateArticleStudioEnabled,
+  KeySubtitleEnabled,
+  KeySubtitleAutoTranslate,
+  KeyAsrEnabled,
 ])
 
 function normalizeToggle(value: unknown, fallback: ToggleValue): ToggleValue {
@@ -271,6 +332,9 @@ const NUMERIC_RANGES: Partial<Record<string, { min: number; max: number }>> = {
   [KeySpamAiDailyLimit]: { min: 0, max: 5000 },
   [KeyViralPotentialThreshold]: { min: 0, max: 50000 },
   [KeyViralViralThreshold]: { min: 0, max: 50000 },
+  [KeySubtitleFontSize]: { min: 14, max: 28 },
+  [KeySubtitleBgOpacity]: { min: 20, max: 100 },
+  [KeyAsrChunkSeconds]: { min: 5, max: 30 },
 }
 
 function normalizeNumber(
@@ -381,9 +445,24 @@ export function normalizeSettings(raw: Partial<Record<string, unknown>> = {}): E
       key === KeySpamAiThreshold ||
       key === KeySpamAiDailyLimit ||
       key === KeyViralPotentialThreshold ||
-      key === KeyViralViralThreshold
+      key === KeyViralViralThreshold ||
+      key === KeySubtitleFontSize ||
+      key === KeySubtitleBgOpacity ||
+      key === KeyAsrChunkSeconds
     ) {
       result[key] = normalizeNumber(value, fallback as number, NUMERIC_RANGES[key])
+    } else if (key === KeyTranslateTweetMode) {
+      result[key] = value === 'bilingual' || value === 'target-only' ? value : fallback
+    } else if (key === KeyTranslateTargetLang) {
+      result[key] = value === 'zh-CN' || value === 'zh-TW' || value === 'ja' || value === 'ko' || value === 'en' ? value : fallback
+    } else if (key === KeySubtitleDisplayMode) {
+      result[key] = value === 'bilingual' || value === 'target-only' || value === 'source-only' ? value : fallback
+    } else if (key === KeySubtitlePreparationMode) {
+      result[key] = value === 'complete' || value === 'realtime' ? value : fallback
+    } else if (key === KeySubtitleSourceLang) {
+      result[key] = value === 'auto' || value === 'en' || value === 'zh' || value === 'ja' || value === 'ko' ? value : fallback
+    } else if (key === KeyAsrProvider) {
+      result[key] = value === 'groq' || value === 'openai' || value === 'openrouter' ? value : fallback
     } else if (key === KeySpamAiAutoScope) {
       result[key] = normalizeSpamAiAutoScope(value, fallback as SpamAiAutoScope)
     } else if (key === KeyAiRepostOptionA || key === KeyAiRepostOptionB) {

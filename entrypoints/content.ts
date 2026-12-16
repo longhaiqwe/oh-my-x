@@ -20,6 +20,7 @@ import { setMentionByNameEnabled } from '../content-scripts/features/mention-by-
 import { setSearchToolsSettings } from '../content-scripts/features/search-tools'
 import { setSearchMenuSettings } from '../content-scripts/features/search-menu'
 import { runQuickListFeature } from '../content-scripts/features/quick-list'
+import { reloadTranslateFeatures, startTranslateFeatures } from '../content-scripts/features/translate'
 import { scanProfileActivity } from '../content-scripts/options/profile-activity'
 import constructNewData from '../content-scripts/utilities/constructNewData'
 import { getStorage } from '../content-scripts/utilities/storage'
@@ -44,6 +45,7 @@ import {
   KeyAutoLikeOnReply,
   KeyQuickInteraction,
   KeyQuickInteractionDock,
+  KeyViewCount,
   KeyBookmarkCount,
   KeyMediaDownload,
   KeyAiRepostEnabled,
@@ -58,6 +60,7 @@ import {
   SPAM_RELEVANT_KEYS,
   VIRAL_RELEVANT_KEYS,
   TWEET_FILTER_RELEVANT_KEYS,
+  TRANSLATE_RELEVANT_KEYS,
   allSettingsKeys,
   type SettingKey,
 } from '../storage-keys'
@@ -146,6 +149,7 @@ export default defineContentScript({
               k === KeyRepliesSortOrder ||
               k === KeyQuickInteraction ||
               k === KeyQuickInteractionDock ||
+              k === KeyViewCount ||
               k === KeyBookmarkCount ||
               k === KeyMediaDownload,
           )
@@ -217,6 +221,10 @@ export default defineContentScript({
       ) {
         void runQuickListFeature()
       }
+
+      if (Object.keys(changes).some((k) => TRANSLATE_RELEVANT_KEYS.has(k))) {
+        void reloadTranslateFeatures()
+      }
     })
 
     const init = async () => {
@@ -229,6 +237,7 @@ export default defineContentScript({
       await initializeExtension()
       startOwnPostSync()
       startRewind()
+      void startTranslateFeatures()
       currentSettings = normalizeSettings(await getStorage([...allSettingsKeys]))
 
       const spamEnabled = (await getStorage(KeySpamFilterEnabled)) === 'on'

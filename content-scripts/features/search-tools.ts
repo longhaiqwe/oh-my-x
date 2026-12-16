@@ -11,6 +11,7 @@ import {
   buildSearchQuery,
   createSearchLatestTracker,
   filteredSearchHref,
+  formatCompactDate,
   hasSearchFilters,
   parseSearchLocation,
   splitSearchQuery,
@@ -19,12 +20,13 @@ import {
 import addStyles, { stylesExist } from '../utilities/addStyles'
 import { ACCENT, accentAlpha, getThemeColors } from '../utilities/colors'
 import { getStorage } from '../utilities/storage'
+import { createDatePopover, type DatePopoverController, type TimeSelection } from './search-date-popover'
 
 const BAR_CLASS = 'xf-search-filters'
 // 「用户」「列表」标签里的结果不是帖子，筛选语法不适用
 const FILTERABLE_TABS = new Set([null, 'live', 'media'])
 
-type SelectField = 'time' | 'minLikes' | 'media'
+type SelectField = 'minLikes' | 'media'
 type ToggleField = 'originalOnly' | 'articlesOnly' | 'following'
 
 interface SelectSpec {
@@ -39,13 +41,6 @@ interface SelectSpec {
 const minLikesLabel = (value: string) => t('searchFilters.minLikes', { count: value })
 
 const SELECTS: readonly SelectSpec[] = [
-  {
-    field: 'time',
-    label: 'searchFilters.time',
-    any: 'searchFilters.anyTime',
-    options: SEARCH_TIME_OPTIONS.map((value) => ({ value, label: `searchFilters.within${value}` as MessageKey })),
-    custom: (value) => `within_time:${value}`,
-  },
   {
     field: 'minLikes',
     label: 'searchFilters.likes',
@@ -62,11 +57,45 @@ const SELECTS: readonly SelectSpec[] = [
   },
 ]
 
+const PRESET_TIME_SET = new Set<string>(SEARCH_TIME_OPTIONS)
+
 let latestEnabled = false
 let filterBarEnabled = false
 let initialized = false
 let lastHref: string | null = null
 const tracker = createSearchLatestTracker()
+let datePopover: DatePopoverController | null = null
+
+function getDatePopover(): DatePopoverController {
+  if (!datePopover) {
+    datePopover = createDatePopover(onTimeChange, (open) => {
+      document.querySelector<HTMLButtonElement>(`.${BAR_CLASS} button[data-field="time"]`)
+        ?.setAttribute('aria-expanded', String(open))
+    })
+  }
+  return datePopover
+}
+
+function formatTimeButtonLabel(filters: SearchFilters): string {
+  const year = new Date().getFullYear()
+  if (filters.startDate && filters.endDate) {
+    const start = formatCompactDate(filters.startDate, year)
+    const end = formatCompactDate(filters.endDate, year)
+    return filters.startDate === filters.endDate ? start : `${start} – ${end}`
+  }
+  if (filters.startDate) {
+    return t('searchFilters.dateSinceOnly', { start: formatCompactDate(filters.startDate, year) })
+  }
+  if (filters.endDate) {
+    return t('searchFilters.dateUntilOnly', { end: formatCompactDate(filters.endDate, year) })
+  }
+  if (filters.time) {
+    return PRESET_TIME_SET.has(filters.time)
+      ? t(`searchFilters.within${filters.time}` as MessageKey)
+      : `within_time:${filters.time}`
+  }
+  return t('searchFilters.anyTime')
+}
 
 /** 请求页面拦截器在 X 页面里换地址（只接受搜索页和 Grok 页） */
 export function navigateInPage(href: string, replace: boolean) {
@@ -81,12 +110,13 @@ function ensureStyles() {
     .${BAR_CLASS} select{appearance:none;-webkit-appearance:none;padding:0 28px 0 12px;color-scheme:var(--xf-sf-scheme)}
     .${BAR_CLASS} option{background:var(--xf-sf-bg);color:var(--xf-sf-fg)}
     .${BAR_CLASS} button{padding:0 12px}
+    .${BAR_CLASS} .xf-search-time-trigger{padding:0 28px 0 12px}
     .${BAR_CLASS} select:hover,.${BAR_CLASS} button:hover{background:var(--xf-sf-hover)}
     .${BAR_CLASS} select:focus-visible,.${BAR_CLASS} button:focus-visible{outline:2px solid ${ACCENT};outline-offset:2px}
     .xf-search-select{position:relative;display:inline-flex}
     .xf-search-select::after{content:"";position:absolute;top:50%;right:13px;width:5px;height:5px;margin-top:-4px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(45deg);pointer-events:none}
     .xf-search-select[data-active="true"],.${BAR_CLASS} button[aria-pressed="true"]{color:${ACCENT}}
-    .xf-search-select[data-active="true"] select,.${BAR_CLASS} button[aria-pressed="true"]{border-color:${ACCENT};background:${accentAlpha(0.1)}}
+    .xf-search-select[data-active="true"] select,.xf-search-select[data-active="true"] button,.${BAR_CLASS} button[aria-pressed="true"]{border-color:${ACCENT};background:${accentAlpha(0.1)}}
     .${BAR_CLASS} button[data-field="articlesOnly"][aria-pressed="true"]{color:var(--xf-sf-fg);font-weight:600}
     .${BAR_CLASS} .xf-search-clear{border-color:transparent;color:${ACCENT}}
     .${BAR_CLASS} .xf-search-clear[hidden]{display:none}
@@ -118,6 +148,20 @@ function applyFilters(filters: SearchFilters, following: boolean) {
   navigateInPage(href, false)
 }
 
+function onTimeChange(selection: TimeSelection) {
+  const state = currentState()
+  if (!state) return
+  applyFilters(
+    {
+      ...state.filters,
+      time: selection.time,
+      startDate: selection.startDate,
+      endDate: selection.endDate,
+    },
+    state.page.following,
+  )
+}
+
 function onSelectChange(field: SelectField, value: string) {
   const state = currentState()
   if (!state) return
@@ -140,6 +184,29 @@ function createBar(): HTMLElement {
   bar.className = BAR_CLASS
   bar.setAttribute('role', 'group')
   bar.setAttribute('aria-label', t('searchFilters.label'))
+
+  const timeWrap = document.createElement('span')
+  timeWrap.className = 'xf-search-select'
+  const timeTrigger = document.createElement('button')
+  timeTrigger.type = 'button'
+  timeTrigger.className = 'xf-search-time-trigger'
+  timeTrigger.dataset.field = 'time'
+  timeTrigger.setAttribute('aria-label', t('searchFilters.time'))
+  timeTrigger.setAttribute('aria-haspopup', 'dialog')
+  timeTrigger.setAttribute('aria-expanded', 'false')
+  timeTrigger.textContent = t('searchFilters.anyTime')
+  timeTrigger.addEventListener('click', () => {
+    const popover = getDatePopover()
+    if (popover.isOpen()) {
+      popover.close(false)
+      return
+    }
+    const state = currentState()
+    if (!state) return
+    popover.open(timeTrigger, state.filters)
+  })
+  timeWrap.append(timeTrigger)
+  bar.append(timeWrap)
 
   for (const spec of SELECTS) {
     const wrap = document.createElement('span')
@@ -187,6 +254,13 @@ function renderBar(bar: HTMLElement, filters: SearchFilters, following: boolean)
     bar.style.setProperty(`--xf-sf-${key}`, value)
   }
 
+  const timeTrigger = bar.querySelector<HTMLButtonElement>('button[data-field="time"]')
+  if (timeTrigger) {
+    const timeActive = Boolean(filters.time || filters.startDate || filters.endDate)
+    timeTrigger.textContent = formatTimeButtonLabel(filters)
+    timeTrigger.parentElement!.dataset.active = String(timeActive)
+  }
+
   for (const spec of SELECTS) {
     const select = bar.querySelector<HTMLSelectElement>(`select[data-field="${spec.field}"]`)
     if (!select) continue
@@ -218,11 +292,13 @@ function syncFilterBar() {
   const nav = state && FILTERABLE_TABS.has(state.page.tab) ? findSearchTabs() : null
   const existing = document.querySelector<HTMLElement>(`.${BAR_CLASS}`)
   if (!state || !nav) {
+    datePopover?.close(false)
     existing?.remove()
     return
   }
   let bar = existing
   if (!bar || bar.previousElementSibling !== nav) {
+    datePopover?.close(false)
     existing?.remove()
     ensureStyles()
     bar = createBar()
@@ -230,6 +306,7 @@ function syncFilterBar() {
     nav.after(bar)
   }
   if (bar.dataset.href !== location.href) {
+    datePopover?.close(false)
     bar.dataset.href = location.href
     renderBar(bar, state.filters, state.page.following)
   }

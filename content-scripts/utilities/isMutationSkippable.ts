@@ -41,7 +41,17 @@ function isSingleMutationSkippable(el: HTMLElement | null, t: HTMLElement | null
       el?.id?.startsWith('xf-') ||
       t?.id?.startsWith('xf-') ||
       tClass.startsWith('xf-') ||
-      elClass.startsWith('xf-')
+      elClass.startsWith('xf-') ||
+      el?.id?.startsWith('dualfeed-') ||
+      t?.id?.startsWith('dualfeed-') ||
+      el?.id?.startsWith('x-sub-host-') ||
+      t?.id?.startsWith('x-sub-host-') ||
+      tClass.startsWith('dualfeed-') ||
+      elClass.startsWith('dualfeed-') ||
+      tClass.startsWith('x-immersive-') ||
+      elClass.startsWith('x-immersive-') ||
+      tClass.startsWith('df-') ||
+      elClass.startsWith('df-')
     )
       return true
 

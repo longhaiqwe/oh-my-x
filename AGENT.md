@@ -87,8 +87,10 @@ oh-my-x/
 │   │   ├── article-toc.ts       # 文章目录导航
 │   │   ├── tweet-filter.ts      # 正文关键词过滤（折叠/隐藏）
 │   │   ├── user-followers.ts    # 用户粉丝数徽章
+│   │   ├── view-counter.ts      # 列表页曝光数（浏览量）恢复，与爆款雷达 / 比例徽章共用曝光数据
 │   │   ├── bookmark-counter.ts  # 收藏量
-│   │   ├── creator-rewards.ts   # 原创内容奖励计划数据
+│   │   ├── creator-rewards.ts   # 原创内容奖励计划数据（含 JP-5 单笔实发解析与 14 天周期预估对比）
+│   │   ├── translate/           # 沉浸式推文/长文翻译与视频双语字幕（ASR 转写 + AI 翻译）
 │   │   ├── ai-repost.ts         # AI 总结转发面板
 │   │   ├── quick-interaction.ts # 快捷键 1-4 + 底部悬浮条
 │   │   ├── reply-assistant.ts   # 直达回复区胶囊（可拖动，位置存 jumpRepliesPosition）

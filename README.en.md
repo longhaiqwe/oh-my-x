@@ -43,12 +43,12 @@ The settings popup has five feature tabs and one Settings tab. The names below m
 
 | Module | Features |
 |------|------|
-| [01 Layout & Reading](#01-layout--reading) | Timeline width, hide the right sidebar and Post button, navigation buttons and labels, article outline, open search on Latest, search filter bar, Ask Grok, AI search operators |
+| [01 Layout & Reading](#01-layout--reading) | Timeline width, hide the right sidebar and Post button, navigation buttons and labels, article outline, immersive translation, video bilingual subtitles, open search on Latest, search filter bar, Ask Grok, AI search operators |
 | [02 Content Filter](#02-content-filter) | Spam reply filter (9 rules + spam words), account exceptions, block log, keyword filter |
-| [03 Insights](#03-insights) | Original Content Rewards, account activity, audience insights, viral radar, ratio badges, follower counts, bookmark counts |
+| [03 Insights](#03-insights) | Original Content Rewards, account activity, audience insights, viral radar, ratio badges, follower counts, view counts, bookmark counts |
 | [04 Create & Publish](#04-create--publish) | Quote my posts, image grid and ordering, mention by name, save selection to drafts, AI quote drafts, schedule overview |
 | [05 Engage & Lists](#05-engage--lists) | Keyboard shortcuts and bottom bar, jump to replies, like when replying, media download, non-follower marker, Favorites, X Lists |
-| **Settings** | AI service configuration |
+| **Settings** | AI service configuration (xAI / Grok, OpenAI, DeepSeek, or custom OpenAI-compatible) and speech recognition (ASR) service configuration |
 
 ---
 
@@ -131,7 +131,7 @@ Adds a row of filters below the tabs on search results and hashtag pages, so you
 
 | Filter | Options | Operator written into the search |
 |------|------|------|
-| Time | Past 24 hours / 7 days / 30 days | `within_time:24h` / `7d` / `30d` |
+| Time | Past 24 hours / 7 days / 30 days / visual calendar date range | `within_time:24h` / `7d` / `30d` or `since:YYYY-MM-DD until:YYYY-MM-DD` (end date included) |
 | Likes | 10+ / 100+ / 1000+ likes | `min_faves:10` and so on |
 | Media | Images / Videos / Images or videos | `filter:images` / `filter:videos` / `filter:media` |
 | Original posts only | On / off | `-filter:replies` |
@@ -244,6 +244,10 @@ Under posts on profile pages, adds a badge to views, replies, reposts, and likes
 #### Follower counts
 
 Shows follower counts next to post authors and in user lists such as Following, Followers, and search (for example "125K followers"). Hover to see the exact follower and following counts. Choose All (default; post authors and user lists), Lists only, or Off.
+
+#### View counts
+
+When X hides view counts on timeline cards (Home, profiles, and replies), reads the view count already delivered in X's page responses and component state and restores a native-style counter beside the Like button without extra requests. Turn it off under Insights → Page badges; Viral radar and engagement share of views still keep working when turned off.
 
 #### Bookmark counts
 

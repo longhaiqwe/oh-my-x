@@ -11,6 +11,7 @@ import { getSettings } from './utilities/storage'
 import { attachPrecomposeUrlCapture, savePrecomposeUrl } from './options/precompose'
 import { listenForScheduledTweetsApi } from './options/scheduled-time'
 import { listenForBookmarkMetricsApi } from './features/bookmark-counter'
+import { listenForViewMetricsApi } from './features/view-counter'
 import { initAutoLikeOnReply } from './features/auto-like-reply'
 import { initMentionByName } from './features/mention-by-name'
 import { listenForUserFollowerMetricsApi } from './features/user-followers'
@@ -19,6 +20,9 @@ import { listenForCreateDraftQueryId } from './features/selection-draft'
 import { initSearchTools } from './features/search-tools'
 import { initSearchMenu } from './features/search-menu'
 import { initComposerLists } from './options/composer-list'
+import { initReplyComposerVisibility } from './options/composer-reply-visibility'
+import { startManifestObserver } from '../shared/translate/media-probe'
+import { onTranslateRouteChange } from './features/translate'
 
 function addStylesheets() {
   addStyleSheet('main', browser.runtime.getURL('css/main.css' as any))
@@ -34,6 +38,7 @@ function addMutationObserver() {
     if (window.location.pathname !== lastPathname) {
       lastPathname = window.location.pathname
       savePrecomposeUrl()
+      onTranslateRouteChange()
       scopes.add('all')
     }
     if (scopes.size > 0) runDynamicFeatures(undefined, scopes)
@@ -90,6 +95,7 @@ function addResizeListener() {
 }
 
 export async function initializeExtension() {
+  startManifestObserver()
   addStylesheets()
   // 先写入强调色变量（读不到就用默认蓝），后面注入的界面直接引用
   syncXAccentColor()
@@ -98,9 +104,11 @@ export async function initializeExtension() {
   // 后续静态/动态特性即使抛错也不能影响数据持久化链路。
   listenForScheduledTweetsApi()
   listenForBookmarkMetricsApi()
+  listenForViewMetricsApi(() => runDynamicFeatures(undefined, ['tweet']))
   initAutoLikeOnReply()
   initGifClipboardPaste()
   initComposerLists()
+  initReplyComposerVisibility()
   void initMentionByName()
   void initSearchTools()
   void initSearchMenu()

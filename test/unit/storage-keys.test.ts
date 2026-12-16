@@ -52,6 +52,18 @@ describe('storage defaults', () => {
         expect(['own', 'all', 'off']).toContain(value)
       } else if (key === KeyAiRepostOptionA || key === KeyAiRepostOptionB) {
         expect(['summary', 'summary-short', 'extension', 'extension-short']).toContain(value)
+      } else if (key === 'translateTweetMode') {
+        expect(['bilingual', 'target-only']).toContain(value)
+      } else if (key === 'translateTargetLang') {
+        expect(['zh-CN', 'zh-TW', 'ja', 'ko', 'en']).toContain(value)
+      } else if (key === 'subtitleDisplayMode') {
+        expect(['bilingual', 'target-only', 'source-only']).toContain(value)
+      } else if (key === 'subtitlePreparationMode') {
+        expect(['complete', 'realtime']).toContain(value)
+      } else if (key === 'subtitleSourceLang') {
+        expect(['auto', 'en', 'zh', 'ja', 'ko']).toContain(value)
+      } else if (key === 'asrProvider') {
+        expect(['groq', 'openai', 'openrouter']).toContain(value)
       } else if (
         typeof value === 'string' &&
         key !== 'spamKeywordList' &&
@@ -63,15 +75,17 @@ describe('storage defaults', () => {
         key !== 'aiServiceBaseUrl' &&
         key !== 'aiServiceApiKey' &&
         key !== 'aiServiceModel' &&
-        key !== 'aiServiceBaseUrl' &&
-        key !== 'aiServiceApiKey' &&
-        key !== 'aiServiceModel' &&
         key !== 'aiRepostModel' &&
         key !== 'aiRepostCustomPrompt' &&
         key !== 'aiRepostStylePrompt' &&
         key !== 'aiRepostStyleSamples' &&
         key !== 'aiRepostStyles' &&
-        key !== 'spamAiModel'
+        key !== 'spamAiModel' &&
+        key !== 'translateModel' &&
+        key !== 'asrApiKey' &&
+        key !== 'asrApiKeyProvider' &&
+        key !== 'asrApiHost' &&
+        key !== 'asrModel'
       ) {
         expect(['on', 'off']).toContain(value)
       } else {

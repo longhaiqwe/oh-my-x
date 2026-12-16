@@ -2,6 +2,7 @@ import selectors from '../selectors'
 import addStyles from '../utilities/addStyles'
 import { getLocale, t } from '../../shared/i18n'
 import { knownFollowerCount } from '../features/user-followers'
+import { getCachedTweetViews } from '../features/view-counter'
 
 /**
  * 格式化中英文数字字符串（如 "100", "1.2万", "3.5K", "367,602"）为数值
@@ -441,11 +442,18 @@ export function addStatRatioBadges(targetUsername = '*') {
     if (!followers || followers <= 0) return
 
     // 获取该推文的曝光量 (Views/Analytics)。
-    // 详情页主帖的操作栏没有浏览量按钮，浏览量链接在时间那一行
-    const analyticsBtn = group.querySelector('a[href*="/analytics"]') || article?.querySelector('a[href*="/analytics"]') || null
+    // 兼容原生链接（含详情页时间行）和本扩展补回的底栏曝光按钮；关闭曝光显示时仍从拦截缓存读取，保证互动占曝光比例准确。
+    const analyticsBtn =
+      group.querySelector('a[href*="/analytics"], [data-xf-view-count-link="1"]') ||
+      article?.querySelector('a[href*="/analytics"]:not([data-testid="twitterArticleRichTextView"] *), [data-xf-view-count-link="1"]') ||
+      null
     let impressionsCount = 0
     if (analyticsBtn) {
-      impressionsCount = extractViewsFromGroupLabel(group) ?? extractCountFromElement(analyticsBtn)
+      const exactAttr = analyticsBtn.getAttribute('data-xf-view-count-value')
+      const exactFromAttr = exactAttr !== null && /^\d+$/.test(exactAttr) ? parseInt(exactAttr, 10) : null
+      impressionsCount = extractViewsFromGroupLabel(group) ?? exactFromAttr ?? extractCountFromElement(analyticsBtn)
+    } else if (article) {
+      impressionsCount = extractViewsFromGroupLabel(group) ?? getCachedTweetViews(article) ?? 0
     }
 
     // 遍历数据组里的按钮：reply, retweet, like, bookmark，加上浏览量链接

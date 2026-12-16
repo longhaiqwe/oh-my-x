@@ -59,7 +59,9 @@ export default defineConfig({
       'https://x.com/*',
       'https://pro.x.com/*',
       'https://abs.twimg.com/*',
-      // GIF 导出页读取 MP4 后在本地逐帧编码
+      // X 推文公开视频元数据（字幕转写提取 MP4 流）
+      'https://cdn.syndication.twimg.com/*',
+      // GIF 导出与视频字幕音频提取读取媒体流
       'https://video.twimg.com/*',
     ],
     // AI 服务地址：远程只允许 HTTPS，HTTP 只给本机服务（见 shared/ai-request.ts）

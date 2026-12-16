@@ -143,3 +143,44 @@ it('延迟更新时先返回昨天的值，随后跨过目标，记录真实数�
   expect(JSON.parse(store[KeyCreatorRewardsStats] as string).progressPercent).toBe(100)
   expect(JSON.parse(store[KeyCreatorRewardsHistory] as string)['2026-11-18']).toBe(503100)
 })
+
+it('已启用且解析出官方付款列表时，自动拉齐 91 天蓝 V 曝光、写入官方单笔记录并生成预估快照', async () => {
+  vi.setSystemTime(new Date('2026-12-16T04:00:00Z'))
+  payload = 'page!creators_original_content_rewards\0section\tdashboard\0$465.16\0累计收益发放\0付款\0下次发放日期\0Dec 18, 2026\0$465.16\0Dec 4, 2026'
+  const requestedUrls: string[] = []
+  const series: { count: number; engagement_type: string; is_engaging_user_verified: string; timestamp: number }[] = []
+  for (let i = 0; i < 28; i++) {
+    const ts = Date.parse('2026-11-18T00:00:00Z') + i * 86_400_000
+    series.push({
+      count: i < 14 ? 10000 : 20000,
+      engagement_type: 'Displayed',
+      is_engaging_user_verified: 'true',
+      timestamp: ts,
+    })
+  }
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    const u = String(url)
+    requestedUrls.push(u)
+    if (u.includes('/creators/original_content_rewards')) return new Response(payload, { status: 200 })
+    // 按请求里的 current_from / current_to 过滤，真实模拟 14 天 vs 91 天窗口返回
+    const vars = JSON.parse(new URL(u).searchParams.get('variables') || '{}')
+    const filtered = series.filter(p => p.timestamp >= vars.current_from && p.timestamp < vars.current_to)
+    return new Response(JSON.stringify({ data: { viewer_v2: { user_results: { result: { current_time_series: filtered } } } } }), { status: 200 })
+  }))
+
+  expect((await refresh()).ok).toBe(true)
+  const ledger = (store.creatorRewardsPayoutHistory as any)?.['123']
+  expect(ledger.payouts).toEqual([
+    { payoutDate: '2026-12-04', amountCents: 46516, periodStart: '2026-11-18', periodEnd: '2026-12-01' },
+  ])
+  // 12/02–12/15 蓝 V 曝光是上期 2 倍，预估约为 46516 * 2 = 93032 美分
+  expect(ledger.estimates['2026-12-02']).toMatchObject({
+    estimatedCents: 93032,
+    verifiedImpressions: 280000,
+    recordedDays: 14,
+  })
+  const overviewCalls = requestedUrls.filter(u => u.includes('accountOverviewDailyQuery'))
+  expect(overviewCalls).toHaveLength(2)
+  const impressionsCache = JSON.parse(store[KeyImpressionsDaily] as string)
+  expect(impressionsCache.coveredFrom).toBe('2026-09-17')
+})

@@ -19,6 +19,9 @@ export const SCHEDULED_FETCH_RES_TYPE = 'XF_SCHEDULED_FETCH_RES'
 /** 推文/长文书签指标 postMessage 的 type */
 export const BOOKMARK_METRICS_TYPE = 'XF_BOOKMARK_METRICS'
 
+/** 推文/长文曝光量指标 postMessage 的 type */
+export const VIEW_METRICS_TYPE = 'XF_VIEW_METRICS'
+
 /** 回复成功发布 postMessage 的 type */
 export const REPLY_POSTED_TYPE = 'XF_REPLY_POSTED'
 

@@ -12,6 +12,10 @@ export const SEARCH_MEDIA_OPTIONS = ['images', 'videos', 'media'] as const
 export interface SearchFilters {
   /** within_time 的值，如 7d */
   time: string | null
+  /** 开始日期 YYYY-MM-DD（包含当天），对应 X 语法 since:YYYY-MM-DD */
+  startDate: string | null
+  /** 结束日期 YYYY-MM-DD（包含当天，展示给用户），对应 X 语法 until:<次日> */
+  endDate: string | null
   /** min_faves 的值 */
   minLikes: number | null
   /** -filter:replies */
@@ -24,6 +28,8 @@ export interface SearchFilters {
 
 export const EMPTY_SEARCH_FILTERS: Readonly<SearchFilters> = Object.freeze({
   time: null,
+  startDate: null,
+  endDate: null,
   minLikes: null,
   originalOnly: false,
   articlesOnly: false,
@@ -42,6 +48,8 @@ export interface SearchLocation {
 }
 
 const TIME_TOKEN = /^within_time:(\d+[smhd])$/i
+const SINCE_TOKEN = /^since:(\d{4}-\d{2}-\d{2})$/i
+const UNTIL_TOKEN = /^until:(\d{4}-\d{2}-\d{2})$/i
 const LIKES_TOKEN = /^min_faves:(\d+)$/i
 const ORIGINAL_TOKEN = /^-filter:replies$/i
 const ARTICLE_QUERY = 'url:"x.com/i/article"'
@@ -49,19 +57,84 @@ const ARTICLE_TOKEN = /^url:(?:"x\.com\/i\/article"|x\.com\/i\/article)$/i
 const MEDIA_TOKEN = /^filter:(images|videos|media)$/i
 // 引号里的短语算一个词，里面的空格和语法原样保留
 const QUERY_TOKEN = /"[^"]*"?|\S+/g
+const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/
+
+export function parseIsoDate(value: string): { year: number; month: number; day: number } | null {
+  const match = ISO_DATE_RE.exec(value.trim())
+  if (!match) return null
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  const date = new Date(Date.UTC(year, month - 1, day))
+  if (
+    date.getUTCFullYear() !== year
+    || date.getUTCMonth() !== month - 1
+    || date.getUTCDate() !== day
+  ) return null
+  return { year, month, day }
+}
+
+export function formatIsoDate(year: number, month: number, day: number): string {
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+}
+
+/** 按 UTC 整天偏移 YYYY-MM-DD，避开本地时区和夏令时漂移 */
+export function shiftIsoDate(value: string, deltaDays: number): string | null {
+  const parsed = parseIsoDate(value)
+  if (!parsed) return null
+  const next = new Date(Date.UTC(parsed.year, parsed.month - 1, parsed.day + deltaDays))
+  return formatIsoDate(next.getUTCFullYear(), next.getUTCMonth() + 1, next.getUTCDate())
+}
+
+/** 本地时区的今天（YYYY-MM-DD），用于日历默认定位和上限判断 */
+export function todayIsoDate(now: Date = new Date()): string {
+  return formatIsoDate(now.getFullYear(), now.getMonth() + 1, now.getDate())
+}
+
+/** 生成日期区间对应的 X 搜索语法片段（since 包含当天，until 为结束次日） */
+export function buildDateRangeTokens(startDate: string | null, endDate: string | null): string[] {
+  let start = startDate && parseIsoDate(startDate) ? startDate : null
+  let end = endDate && parseIsoDate(endDate) ? endDate : null
+  if (start && end && start > end) [start, end] = [end, start]
+  const tokens: string[] = []
+  if (start) tokens.push(`since:${start}`)
+  if (end) {
+    const exclusiveUntil = shiftIsoDate(end, 1)
+    if (exclusiveUntil) tokens.push(`until:${exclusiveUntil}`)
+  }
+  return tokens
+}
+
+/** 紧凑显示日期：今年省去年份（9/1），非今年显示 2025/9/1 */
+export function formatCompactDate(value: string, referenceYear: number): string {
+  const parsed = parseIsoDate(value)
+  if (!parsed) return value
+  return parsed.year === referenceYear
+    ? `${parsed.month}/${parsed.day}`
+    : `${parsed.year}/${parsed.month}/${parsed.day}`
+}
 
 /** 把搜索词拆成「筛选条管的语法」和其余部分；其余部分按原顺序拼回，词之间留一个空格 */
 export function splitSearchQuery(query: string): { terms: string; filters: SearchFilters } {
   const filters: SearchFilters = { ...EMPTY_SEARCH_FILTERS }
   const rest: string[] = []
+  let rawUntil: string | null = null
   for (const token of query.match(QUERY_TOKEN) ?? []) {
     let match: RegExpExecArray | null
     if ((match = TIME_TOKEN.exec(token))) filters.time = match[1].toLowerCase()
+    else if ((match = SINCE_TOKEN.exec(token)) && parseIsoDate(match[1])) filters.startDate = match[1]
+    else if ((match = UNTIL_TOKEN.exec(token)) && parseIsoDate(match[1])) rawUntil = match[1]
     else if ((match = LIKES_TOKEN.exec(token))) filters.minLikes = Number(match[1])
     else if (ORIGINAL_TOKEN.test(token)) filters.originalOnly = true
     else if (ARTICLE_TOKEN.test(token)) filters.articlesOnly = true
     else if ((match = MEDIA_TOKEN.exec(token))) filters.media = match[1].toLowerCase()
     else rest.push(token)
+  }
+  if (rawUntil) {
+    const inclusiveEnd = shiftIsoDate(rawUntil, -1)
+    filters.endDate = inclusiveEnd && filters.startDate && inclusiveEnd < filters.startDate
+      ? filters.startDate
+      : inclusiveEnd
   }
   return { terms: rest.join(' '), filters }
 }
@@ -69,7 +142,9 @@ export function splitSearchQuery(query: string): { terms: string; filters: Searc
 /** 其余部分 + 筛选语法，按固定顺序拼成搜索词 */
 export function buildSearchQuery(terms: string, filters: SearchFilters): string {
   const parts = [terms.trim()]
-  if (filters.time) parts.push(`within_time:${filters.time}`)
+  const dateTokens = buildDateRangeTokens(filters.startDate, filters.endDate)
+  if (dateTokens.length) parts.push(...dateTokens)
+  else if (filters.time) parts.push(`within_time:${filters.time}`)
   if (filters.minLikes) parts.push(`min_faves:${filters.minLikes}`)
   if (filters.originalOnly) parts.push('-filter:replies')
   if (filters.media) parts.push(`filter:${filters.media}`)
@@ -78,7 +153,15 @@ export function buildSearchQuery(terms: string, filters: SearchFilters): string 
 }
 
 export function hasSearchFilters(filters: SearchFilters): boolean {
-  return Boolean(filters.time || filters.minLikes || filters.originalOnly || filters.articlesOnly || filters.media)
+  return Boolean(
+    filters.time
+    || filters.startDate
+    || filters.endDate
+    || filters.minLikes
+    || filters.originalOnly
+    || filters.articlesOnly
+    || filters.media,
+  )
 }
 
 function toUrl(href: string): URL | null {

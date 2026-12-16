@@ -55,6 +55,7 @@ import {
   KeyCreatorRewardsStats,
   KeyCreatorRewardsPageState,
   KeyCreatorRewardsHistory,
+  KeyCreatorRewardsPayoutHistory,
   KeyImpressionsDaily,
   KeyAccountOverviewQueryId,
   KeyCreateDraftQueryId,
@@ -68,7 +69,8 @@ import {
   type CreatorRewardsObservation,
   type CreatorRewardsStats,
 } from '../shared/creator-rewards'
-import { readRewardsAccount, recordRewardsPayout } from '../shared/creator-rewards-payouts'
+import { readRewardsAccount, recordRewardsPayout, rewardsLedgerFor, syncRewardsEstimateSnapshots } from '../shared/creator-rewards-payouts'
+import { needsExtendedImpressionsHistory, toOfficialPayoutEntries } from '../shared/creator-rewards-estimates'
 import {
   ACCOUNT_OVERVIEW_OPERATION,
   FALLBACK_ACCOUNT_OVERVIEW_QUERY_ID,
@@ -79,6 +81,7 @@ import {
   parseRewardsHistory,
   persistCreatorRewardsObservation,
   pickCreatorRewardsAutoRefresh,
+  utcDateKey,
   type ImpressionsDailyCache,
 } from '../shared/creator-rewards-daily'
 import {
@@ -107,6 +110,12 @@ import {
   composeIntentUrl,
   createDraftTweet,
 } from '../shared/selection-draft'
+import {
+  createDefaultTranslateDependencies,
+  handleTranslateBackgroundMessage,
+  isTranslateBackgroundMessage,
+} from '../shared/translate/message-handler'
+import { requestTweetTranscription } from '../shared/translate/transcription-api'
 import type { Browser } from 'wxt/browser'
 
 const X_API_BASE = 'https://x.com/i/api'
@@ -1028,7 +1037,48 @@ export default defineBackground(() => {
   browser.runtime.onMessage.addListener((message, sender) => {
     if (sender?.id !== browser.runtime.id) return
     if (message?.type === REPLY_SCORE_FOLDED) replyScoreUsage.add({ folded: 1 })
-    if (message?.type === OPEN_SETTINGS) void browser.tabs.create({ url: browser.runtime.getURL(message.module === 'settings' ? '/options.html#settings' : '/options.html#filter') })
+    if (message?.type === OPEN_SETTINGS) {
+      const targetHash = message.module === 'settings'
+        ? '#settings'
+        : message.module === 'layout' || message.module === 'layout/translate' || message.module === 'layout/subtitles'
+          ? `#${message.module}`
+          : '#filter'
+      void browser.tabs.create({ url: browser.runtime.getURL(`/options.html${targetHash}`) })
+    }
+  })
+
+  // 沉浸式翻译 / 视频双语字幕 / X 长文对照工作台后台服务
+  const translateDependencies = createDefaultTranslateDependencies({
+    transcribeTweet: (tweetId, config) => requestTweetTranscription(
+      tweetId,
+      config,
+      fetch,
+      async (id) => {
+        const media = await fetchTweetMediaById(id)
+        const video = media?.videos?.[0]
+        const url = video?.bestMp4Url || video?.origUrl || video?.url
+        return url ? { url, durationMillis: 0 } : null
+      },
+    ),
+    requireHostPermission: async (origin, kind) => {
+      const granted = await browser.permissions.contains({ origins: [origin] })
+      if (!granted) {
+        throw new Error(
+          kind === 'asr'
+            ? '语音识别服务域名尚未授权，请在「设置 → 语音识别服务」点击「授权并保存」'
+            : 'AI 服务域名尚未授权，请在「设置 → AI 服务」点击「授权并测试连接」',
+        )
+      }
+    },
+  })
+  browser.runtime.onMessage.addListener((message, sender, respond) => {
+    if (!isTranslateBackgroundMessage(message?.type)) return
+    const url = sender?.url || ''
+    const validUrl = /^https:\/\/(x\.com|twitter\.com|mobile\.twitter\.com|pro\.x\.com)\//.test(url)
+      || new RegExp(`^chrome-extension://${browser.runtime.id}/(popup|options)\\.html(#.*)?$`).test(url)
+    if (sender?.id !== browser.runtime.id || !validUrl) return
+    void handleTranslateBackgroundMessage(message, translateDependencies).then(respond)
+    return true
   })
 
   // AI 打分只查缓存和标注，不调用模型
@@ -1276,10 +1326,14 @@ async function fetchCreatorRewardsFromApi(): Promise<CreatorRewardsObservation> 
   if (account && (await readRewardsAccount()) !== account) throw new AppError('error.accountChanged')
 
   try {
-    if (account && observation.kind === 'active' && observation.paidAmount) {
-      await recordRewardsPayout(account, observation.paidAmount, observation.updatedAt)
-    }
+    // 先落库页面状态（含最新 nextPayoutDate），再更新账本与预估快照，避免并发的曝光请求读到旧发放日。
     await persistCreatorRewardsObservation(observation)
+    if (account && observation.kind === 'active' && observation.paidAmount) {
+      await recordRewardsPayout(account, observation.paidAmount, observation.updatedAt, {
+        payouts: observation.payouts,
+        nextPayoutDate: observation.nextPayoutDate,
+      })
+    }
   } catch {
     // 忽略存储异常
   }
@@ -1296,22 +1350,72 @@ async function refreshCreatorRewardsData(days = 14): Promise<{
   error?: TransferableError
   impressionsError?: TransferableError
 }> {
+  let effectiveDays = days
+  if (effectiveDays < 91) {
+    try {
+      const [stored, account] = await Promise.all([
+        browser.storage.local.get([KeyCreatorRewardsPageState, KeyCreatorRewardsPayoutHistory, KeyImpressionsDaily]),
+        readRewardsAccount(),
+      ])
+      const pageState = parseCreatorRewardsPageState(stored[KeyCreatorRewardsPageState])
+      if (pageState?.stage === 'active') {
+        const ledger = rewardsLedgerFor(stored[KeyCreatorRewardsPayoutHistory], account)
+        const cachedImpressions = parseImpressionsCache(stored[KeyImpressionsDaily])
+        const knownPayouts = ledger?.payouts ?? (pageState.payouts ? toOfficialPayoutEntries(pageState.payouts) : undefined)
+        if (needsExtendedImpressionsHistory({
+          payouts: knownPayouts,
+          impressionsDays: cachedImpressions?.days,
+          coveredFrom: cachedImpressions?.coveredFrom,
+        })) {
+          effectiveDays = 91
+        }
+      }
+    } catch {
+      // 忽略预检异常，沿用默认天数
+    }
+  }
+
   rewardsFetchInFlight ??= fetchCreatorRewardsFromApi().finally(() => { rewardsFetchInFlight = null })
   const [rewards, impressions] = await Promise.allSettled([
     rewardsFetchInFlight,
-    fetchImpressionsDailyFromApi(days),
+    fetchImpressionsDailyFromApi(effectiveDays),
   ])
+
+  let finalImpressions = impressions
+  if (
+    effectiveDays < 91 &&
+    rewards.status === 'fulfilled' &&
+    rewards.value.kind === 'active' &&
+    rewards.value.payouts?.length &&
+    impressions.status === 'fulfilled' &&
+    needsExtendedImpressionsHistory({
+      payouts: toOfficialPayoutEntries(rewards.value.payouts),
+      impressionsDays: impressions.value.days,
+      coveredFrom: impressions.value.coveredFrom,
+    })
+  ) {
+    try {
+      finalImpressions = { status: 'fulfilled', value: await fetchImpressionsDailyFromApi(91) }
+    } catch {
+      // 首次补齐 91 天失败时保留刚才已拉到的 14 天结果
+    }
+  }
+
   return {
     ok: rewards.status === 'fulfilled' && Boolean(rewards.value),
     stats: rewards.status === 'fulfilled' && rewards.value.kind === 'progress' ? rewards.value.stats : null,
     error: rewards.status === 'rejected' ? toTransferable(rewards.reason, 'error.rewardsParse') : undefined,
-    impressionsError: impressions.status === 'rejected' ? toTransferable(impressions.reason, 'error.analyticsShape') : undefined,
+    impressionsError: finalImpressions.status === 'rejected' ? toTransferable(finalImpressions.reason, 'error.analyticsShape') : undefined,
   }
 }
 
-async function requestAccountOverview(queryId: string, headers: HeadersInit, days: number): Promise<Response> {
+async function requestAccountOverview(
+  queryId: string,
+  headers: HeadersInit,
+  variables: ReturnType<typeof buildAccountOverviewVariables>,
+): Promise<Response> {
   const url = new URL(`${X_API_BASE}/graphql/${queryId}/${ACCOUNT_OVERVIEW_OPERATION}`)
-  url.searchParams.set('variables', JSON.stringify(buildAccountOverviewVariables(Date.now(), days)))
+  url.searchParams.set('variables', JSON.stringify(variables))
   return fetch(url.toString(), { method: 'GET', headers, credentials: 'include' })
 }
 
@@ -1330,10 +1434,13 @@ async function fetchImpressionsDailyFromApi(dayCount = 14): Promise<ImpressionsD
     'content-type': 'application/json',
     referer: 'https://x.com/i/account_analytics',
   }
+  const now = Date.now()
+  const variables = buildAccountOverviewVariables(now, dayCount)
+  const requestedFrom = utcDateKey(variables.current_from)
 
   let res: Response | null = null
   for (const queryId of queryIds) {
-    res = await requestAccountOverview(queryId, headers, dayCount)
+    res = await requestAccountOverview(queryId, headers, variables)
     // 400/404 多半是接口编号过期，换下一个编号
     if (res.status !== 400 && res.status !== 404) break
   }
@@ -1346,7 +1453,13 @@ async function fetchImpressionsDailyFromApi(dayCount = 14): Promise<ImpressionsD
   const days = parseAccountOverviewDaily(await res.json())
   if (!days) throw new AppError('error.analyticsShape')
 
-  const cache = mergeImpressionsDays(parseImpressionsCache(stored[KeyImpressionsDaily]), days, Date.now())
+  const cache = mergeImpressionsDays(parseImpressionsCache(stored[KeyImpressionsDaily]), days, Date.now(), requestedFrom)
   await browser.storage.local.set({ [KeyImpressionsDaily]: JSON.stringify(cache) })
+  try {
+    const account = await readRewardsAccount()
+    if (account) await syncRewardsEstimateSnapshots(account, cache.days, cache.updatedAt, cache.coveredFrom)
+  } catch {
+    // 忽略预估快照更新异常
+  }
   return cache
 }

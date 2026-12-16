@@ -73,6 +73,40 @@ describe('viral-radar-parser', () => {
       expect(extractTweetViews(article('<a href="/u/status/1">12 replies</a><span>3</span>'))).toBeNull()
       expect(extractTweetViews(article('<a href="/u/status/1/analytics" aria-label="查看帖子分析">分析</a>'))).toBeNull()
     })
+
+    it('X 数字滚动动画并排存在旧数字和新数字时，只读取 app-text-transition-container 里的当前值', () => {
+      const el = article(
+        '<a href="/u/status/1/analytics">' +
+          '<div class="r-1udh08x">' +
+            '<span style="position:absolute"><span><span>628</span></span></span>' +
+            '<span data-testid="app-text-transition-container"><span><span>637</span></span></span>' +
+          '</div>' +
+          '<span><span>查看</span></span>' +
+        '</a>',
+      )
+      expect(extractTweetViews(el)).toBe(637)
+    })
+
+    it('app-text-transition-container 为空时，不回退误读并排滑出的旧数字', () => {
+      const el = article(
+        '<a href="/u/status/1/analytics">' +
+          '<div class="r-1udh08x">' +
+            '<span style="position:absolute"><span><span>628</span></span></span>' +
+            '<span data-testid="app-text-transition-container"></span>' +
+          '</div>' +
+          '<span><span>查看</span></span>' +
+        '</a>',
+      )
+      expect(extractTweetViews(el)).toBeNull()
+    })
+
+    it('虚拟列表复用 DOM 导致 data-xf-view-tweet-id 与本帖不一致时，不误读旧推文曝光数', () => {
+      const el = article('<a href="/u/status/999"><time datetime="2026-12-15T15:06:00.000Z">11小时</time></a>')
+      el.setAttribute('data-testid', 'tweet')
+      el.setAttribute('data-xf-view-count', '630000')
+      el.setAttribute('data-xf-view-tweet-id', '111')
+      expect(extractTweetViews(el)).toBeNull()
+    })
   })
 
   describe('extractTweetPublishTime', () => {
@@ -83,7 +117,7 @@ describe('viral-radar-parser', () => {
 
     it('详情页引用了别的帖子时，取本帖链接里的时间而不是排在前面的引用帖时间', () => {
       const el = article(
-        '<div role="link"><time datetime="2026-10-25T16:09:21.000Z">10月26日</time></div>' +
+        '<div role="link"><a href="/quoted/status/9"><time datetime="2026-10-25T16:09:21.000Z">10月26日</time></a></div>' +
           '<a href="/u/status/1"><time datetime="2026-10-27T11:20:00.000Z">下午7:20</time></a>',
       )
       expect(extractTweetPublishTime(el)).toBe(Date.UTC(2026, 9, 27, 11, 20, 0))

@@ -42,6 +42,10 @@ function button(field: string) {
   return bar()!.querySelector<HTMLButtonElement>(`button[data-field="${field}"]`)!
 }
 
+function popover() {
+  return document.querySelector<HTMLElement>('.xf-search-date-popover')
+}
+
 interface NavigateMessage { type?: string; href?: string; replace?: boolean }
 
 function navigations() {
@@ -113,40 +117,96 @@ describe('搜索筛选条', () => {
     const nav = document.querySelector('nav')!
     expect(nav.nextElementSibling).toBe(bar())
     expect(bar()!.getAttribute('aria-label')).toBe('搜索筛选')
-    expect(select('time').value).toBe('')
+    expect(button('time').textContent).toBe('不限时间')
     expect(select('minLikes').value).toBe('100')
     expect(select('minLikes').selectedOptions[0].textContent).toBe('至少 100 赞')
-    expect(bar()!.querySelectorAll('select')).toHaveLength(3)
+    expect(bar()!.querySelectorAll('select')).toHaveLength(2)
     expect(bar()!.querySelector('select[data-field="lang"]')).toBeNull()
     expect(select('minLikes').parentElement!.dataset.active).toBe('true')
-    expect(select('time').parentElement!.dataset.active).toBe('false')
+    expect(button('time').parentElement!.dataset.active).toBe('false')
     expect(button('originalOnly').getAttribute('aria-pressed')).toBe('true')
     expect(button('following').getAttribute('aria-pressed')).toBe('true')
     expect(bar()!.querySelector<HTMLElement>('.xf-search-clear')!.hidden).toBe(false)
   })
 
-  it('搜索框里自己写的值不在选项里时，加一个选项显示原文', async () => {
+  it('搜索框里自己写的值不在选项里时，显示原文或紧凑日期范围', async () => {
     await start()
     go('/search?q=a%20within_time%3A3d%20min_faves%3A500&f=live')
-    expect(select('time').selectedOptions[0].textContent).toBe('within_time:3d')
+    expect(button('time').textContent).toBe('within_time:3d')
+    expect(button('time').parentElement!.dataset.active).toBe('true')
     expect(select('minLikes').selectedOptions[0].textContent).toBe('至少 500 赞')
+
+    const y = new Date().getFullYear()
+    go(`/search?q=from%3Alonghaiqwe123%20since%3A${y}-09-01%20until%3A${y}-09-16&f=live`)
+    expect(button('time').textContent).toBe('9/1 – 9/15')
+    expect(button('time').parentElement!.dataset.active).toBe('true')
+
     go('/search?q=a&f=live')
-    expect(select('time').querySelector('option[data-custom]')).toBeNull()
-    expect(select('time').value).toBe('')
+    expect(button('time').textContent).toBe('不限时间')
+    expect(button('time').parentElement!.dataset.active).toBe('false')
     expect(bar()!.querySelector<HTMLElement>('.xf-search-clear')!.hidden).toBe(true)
   })
 
   it('选择后改写搜索词，按新增历史记录跳转', async () => {
     await start()
     go('/search?q=claude%20min_faves%3A10&src=typed_query&f=live')
-    select('time').value = '7d'
-    select('time').dispatchEvent(new Event('change'))
+    button('time').click()
+    popover()!.querySelector<HTMLButtonElement>('[data-preset-time="7d"]')!.click()
     button('originalOnly').click()
     button('following').click()
     expect(navigations()).toEqual([
       { href: '/search?q=claude%20within_time%3A7d%20min_faves%3A10&src=typed_query&f=live', replace: false },
       { href: '/search?q=claude%20min_faves%3A10%20-filter%3Areplies&src=typed_query&f=live', replace: false },
       { href: '/search?q=claude%20min_faves%3A10&src=typed_query&f=live&pf=on', replace: false },
+    ])
+  })
+
+  it('通过可视化日历选择 9-1 到 9-15，写入 since:2026-09-01 until:2026-09-16 并支持 Esc 关闭', async () => {
+    await start()
+    go('/search?q=from%3Alonghaiqwe123&f=live')
+    button('time').click()
+    expect(popover()).not.toBeNull()
+    expect(button('time').getAttribute('aria-expanded')).toBe('true')
+
+    const yearSelect = popover()!.querySelector<HTMLSelectElement>('[data-role="cal-year"]')!
+    const monthSelect = popover()!.querySelector<HTMLSelectElement>('[data-role="cal-month"]')!
+    yearSelect.value = '2026'
+    yearSelect.dispatchEvent(new Event('change'))
+    monthSelect.value = '9'
+    monthSelect.dispatchEvent(new Event('change'))
+
+    popover()!.querySelector<HTMLButtonElement>('[data-date="2026-09-01"]')!.click()
+    const endDayBtn = popover()!.querySelector<HTMLButtonElement>('[data-date="2026-09-15"]')!
+    endDayBtn.dispatchEvent(new MouseEvent('mouseenter'))
+    // 悬停预览只改高亮属性，不重建 DOM 节点，避免点击落空
+    expect(popover()!.querySelector<HTMLButtonElement>('[data-date="2026-09-15"]')).toBe(endDayBtn)
+    expect(popover()!.querySelector<HTMLButtonElement>('[data-date="2026-09-08"]')!.dataset.inRange).toBe('true')
+    endDayBtn.click()
+    expect(popover()!.querySelector<HTMLButtonElement>('[data-preset-time=""]')!.getAttribute('aria-pressed')).toBe('false')
+    expect(popover()!.textContent).toContain('since:2026-09-01 until:2026-09-16')
+
+    popover()!.querySelector<HTMLButtonElement>('[data-action="apply-date"]')!.click()
+    expect(popover()).toBeNull()
+    expect(button('time').getAttribute('aria-expanded')).toBe('false')
+    expect(navigations()).toEqual([
+      { href: '/search?q=from%3Alonghaiqwe123%20since%3A2026-09-01%20until%3A2026-09-16&f=live', replace: false },
+    ])
+
+    // 再次打开并按 Escape 关闭
+    button('time').click()
+    expect(popover()).not.toBeNull()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    expect(popover()).toBeNull()
+    expect(button('time').getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('在可视化浮层点「清除时间」可移除已有日期区间', async () => {
+    await start()
+    go('/search?q=from%3Alonghaiqwe123%20since%3A2026-09-01%20until%3A2026-09-16&f=live')
+    button('time').click()
+    popover()!.querySelector<HTMLButtonElement>('[data-action="clear-time"]')!.click()
+    expect(navigations()).toEqual([
+      { href: '/search?q=from%3Alonghaiqwe123&f=live', replace: false },
     ])
   })
 

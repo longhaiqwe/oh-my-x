@@ -259,6 +259,160 @@ describe('interceptor hook execution (window.fetch / XHR)', () => {
     }
   })
 
+  it('拦截时间线响应与 React Fiber 标注曝光数时，严格按本帖 ID 归属，不误读引用帖曝光数', async () => {
+    const timelineData = {
+      data: {
+        home: {
+          home_timeline_urt: {
+            instructions: [
+              {
+                entries: [
+                  {
+                    content: {
+                      itemContent: {
+                        tweet_results: {
+                          result: {
+                            rest_id: '555001',
+                            views: { count: '104', state: 'EnabledWithCount' },
+                          },
+                        },
+                      },
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      },
+    }
+    window.fetch = vi.fn(async () => Response.json(timelineData))
+    window.history.replaceState(null, '', '/home')
+    interceptorScript.main({} as any)
+
+    try {
+      document.body.innerHTML = `
+        <article data-testid="tweet" id="t-net">
+          <a href="/u1/status/555001"><time datetime="2026-12-15T01:00:00Z">1小时</time></a>
+        </article>
+        <article data-testid="tweet" id="t-fiber">
+          <a href="/u2/status/555002"><time datetime="2026-12-15T01:00:00Z">1小时</time></a>
+          <div role="link"><a href="/quoted/status/999999"><time>1天</time></a></div>
+        </article>
+      `
+      const fiberTweet = document.getElementById('t-fiber')!
+      Object.assign(fiberTweet, {
+        __reactFiber$test: {
+          memoizedProps: {
+            tweet: {
+              id_str: '555002',
+              views: { count: 14, state: 'EnabledWithCount' },
+              quoted_status: {
+                id_str: '999999',
+                views: { count: 4220474, state: 'EnabledWithCount' },
+              },
+            },
+          },
+        },
+      })
+
+      await window.fetch('https://x.com/i/api/graphql/query/HomeTimeline')
+
+      await vi.waitFor(() => {
+        expect(document.getElementById('t-net')?.getAttribute('data-xf-view-count')).toBe('104')
+        expect(document.getElementById('t-fiber')?.getAttribute('data-xf-view-count')).toBe('14')
+      })
+
+      expect(postMessageSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'XF_VIEW_METRICS',
+          payload: { '555001': 104 },
+          __xf: '__x_focus_bridge_v1__',
+        }),
+        '*',
+      )
+    } finally {
+      document.body.innerHTML = ''
+      window.history.replaceState(null, '', '/')
+      sessionStorage.clear()
+    }
+  })
+
+  it('带 badge 查询参数的 GET 时间线接口正常拦截，且 React Fiber 新值覆盖 sessionStorage 旧缓存', async () => {
+    sessionStorage.setItem('xf_view_metrics_last', JSON.stringify({ '2132474108181135631': 77000 }))
+    const timelineData = {
+      data: {
+        user: {
+          result: {
+            timeline_v2: {
+              timeline: {
+                instructions: [
+                  {
+                    entries: [
+                      {
+                        content: {
+                          itemContent: {
+                            tweet_results: {
+                              result: {
+                                rest_id: '2132474108181135631',
+                                views: { count: '137747', state: 'EnabledWithCount' },
+                              },
+                            },
+                          },
+                        },
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        },
+      },
+    }
+    window.fetch = vi.fn(async () => Response.json(timelineData))
+    window.history.replaceState(null, '', '/longhaiqwe123')
+    interceptorScript.main({} as any)
+
+    try {
+      document.body.innerHTML = `
+        <article data-testid="tweet" id="pinned">
+          <a href="/longhaiqwe123/status/2132474108181135631"><time datetime="2026-12-14T12:00:00Z">12月14日</time></a>
+        </article>
+      `
+      const pinned = document.getElementById('pinned')!
+      Object.assign(pinned, {
+        __reactFiber$test: {
+          memoizedProps: {
+            tweet: {
+              id_str: '2132474108181135631',
+              views: { count: 137400, state: 'EnabledWithCount' },
+            },
+          },
+        },
+      })
+
+      // 即使接口尚未返回，React Fiber 的 137400 也应立即覆盖 sessionStorage 的旧值 77000
+      await vi.waitFor(() => {
+        expect(pinned.getAttribute('data-xf-view-count')).toBe('137400')
+      })
+
+      // GET UserOriginalsTimeline 携带 moderator_badge_enabled 参数时也正常拦截并更新到 137747
+      await window.fetch(
+        'https://x.com/i/api/graphql/Rf7jALCjMzGchW8lPvEIEw/UserOriginalsTimeline?variables=%7B%7D&features=%7B%22c9s_tweet_anatomy_moderator_badge_enabled%22%3Atrue%7D',
+      )
+
+      await vi.waitFor(() => {
+        expect(pinned.getAttribute('data-xf-view-count')).toBe('137747')
+      })
+      expect(JSON.parse(sessionStorage.getItem('xf_view_metrics_last') || '{}')['2132474108181135631']).toBe(137747)
+    } finally {
+      document.body.innerHTML = ''
+      window.history.replaceState(null, '', '/')
+      sessionStorage.clear()
+    }
+  })
+
   it('X 页面自己存草稿时广播当时的接口编号，同一个编号只广播一次', async () => {
     const mockNativeFetch = vi.fn().mockImplementation(async () => new Response('{}', { status: 200 }))
     window.fetch = mockNativeFetch

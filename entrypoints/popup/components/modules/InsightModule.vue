@@ -35,6 +35,7 @@ async function back() {
 }
 import {
   KeyUserFollowerCount,
+  KeyViewCount,
   KeyBookmarkCount,
 } from '../../../../storage-keys'
 import { useI18n } from '../../composables/useI18n'
@@ -82,6 +83,14 @@ const followerCountOptions = computed(() => [
         :options="followerCountOptions"
         class="self-start"
       />
+    </FeatureCard>
+    <FeatureCard feature-id="viewCount">
+      <template #control>
+        <FeatureSwitch
+          :storage-key="KeyViewCount"
+          :label="featureText('viewCount', 'label')"
+        />
+      </template>
     </FeatureCard>
     <FeatureCard feature-id="bookmarkCount">
       <template #control>

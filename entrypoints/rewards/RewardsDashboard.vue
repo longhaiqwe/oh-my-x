@@ -16,6 +16,7 @@ import { errorText } from '../../shared/errors'
 import { useI18n } from '../popup/composables/useI18n'
 import LanguageMenu from '../popup/components/ui/LanguageMenu.vue'
 import RewardsPayoutPanel from '../../shared/components/RewardsPayoutPanel.vue'
+import { needsExtendedImpressionsHistory, toOfficialPayoutEntries } from '../../shared/creator-rewards-estimates'
 import { readRewardsAccount, rewardsLedgerFor, type RewardsPayoutLedger } from '../../shared/creator-rewards-payouts'
 
 const { t, locale } = useI18n()
@@ -162,7 +163,18 @@ onMounted(async () => {
   try { await readData() } catch { error.value = t('rewards.requestFailed') }
   finally { ready.value = true }
   // 进入看板时一次补取，后续切换时段只读本地数据。
-  if ((payout.value?.paidAmount && !ledger.value) || !impressions.value || Date.now() - impressions.value.updatedAt > 3600000 || !impressions.value.days[bounds.value.start]) void refresh()
+  const missingOfficialPayouts = Boolean(payout.value?.paidAmount && payout.value.paidAmount !== '$0.00' && !ledger.value?.payouts?.length)
+  const knownPayouts = ledger.value?.payouts ?? (payout.value?.payouts ? toOfficialPayoutEntries(payout.value.payouts) : undefined)
+  const missingBaselineHistory = Boolean(
+    payout.value &&
+    knownPayouts?.length &&
+    needsExtendedImpressionsHistory({
+      payouts: knownPayouts,
+      impressionsDays: impressions.value?.days,
+      coveredFrom: impressions.value?.coveredFrom,
+    }),
+  )
+  if ((payout.value?.paidAmount && !ledger.value) || missingOfficialPayouts || missingBaselineHistory || !impressions.value || Date.now() - impressions.value.updatedAt > 3600000 || !impressions.value.days[bounds.value.start]) void refresh()
 })
 onBeforeUnmount(() => browser.storage.onChanged.removeListener(storageChanged))
 </script>
@@ -187,12 +199,12 @@ onBeforeUnmount(() => browser.storage.onChanged.removeListener(storageChanged))
         </div>
         <div class="page-actions"><button v-if="!showPayouts" class="export-open export-button" type="button" :disabled="!hasAny || !range" @click="shareDialog?.showModal()">{{ t('rewardsDashboard.export') }} ↓</button><LanguageMenu /></div>
       </header>
-      <section v-if="payout && showPayouts" class="dashboard max-w-2xl" :aria-label="t('rewards.payoutHistory')">
+      <section v-if="payout && showPayouts" class="dashboard" :aria-label="t('rewards.payoutHistory')">
         <div class="mb-4 flex items-center justify-between gap-3">
           <h2>{{ t('rewards.payoutHistory') }}</h2>
           <button class="plain-button" type="button" :disabled="loading" @click="refresh">{{ loading ? t('rewards.fetching') : t('rewards.refresh') }}</button>
         </div>
-        <RewardsPayoutPanel :payout="payout" :ledger="ledger" />
+        <RewardsPayoutPanel :payout="payout" :ledger="ledger" :impressions="impressions" />
         <p v-if="error" class="error" role="alert">{{ error }}</p>
       </section>
       <section v-else class="dashboard" :aria-label="t('rewardsDashboard.history')">

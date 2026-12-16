@@ -7,10 +7,11 @@
  */
 export function isTweetOrArticleUrl(url: string): boolean {
   if (!url) return false
-  const lower = url.toLowerCase()
-  if (!lower.includes('/graphql/')) return false
-  if (lower.includes('scheduled')) return false
-  if (lower.includes('settings') || lower.includes('config') || lower.includes('badge')) return false
+  // 只匹配路径，避免 GET 请求的 ?features={"c9s_tweet_anatomy_moderator_badge_enabled":true} 被误判排除
+  const pathOnly = url.split(/[?#]/, 1)[0].toLowerCase()
+  if (!pathOnly.includes('/graphql/')) return false
+  if (pathOnly.includes('scheduled')) return false
+  if (pathOnly.includes('settings') || pathOnly.includes('config') || pathOnly.includes('badge')) return false
 
   return true
 }

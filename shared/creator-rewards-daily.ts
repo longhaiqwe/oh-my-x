@@ -24,6 +24,8 @@ export interface DailyImpressions {
 export interface ImpressionsDailyCache {
   days: Record<string, DailyImpressions>
   updatedAt: number
+  /** 已向 X 请求过的最早 UTC 日期（YYYY-MM-DD），用于区分「真实 0 曝光未返回」与「尚未拉取」 */
+  coveredFrom?: string
 }
 
 export interface DailyConversionRow {
@@ -163,21 +165,33 @@ export function parseImpressionsCache(raw: unknown): ImpressionsDailyCache | nul
       days[date] = { total: day.total, verified: day.verified }
     }
   }
-  return { days, updatedAt: obj.updatedAt }
+  const coveredFrom = typeof obj.coveredFrom === 'string' && DATE_KEY.test(obj.coveredFrom) ? obj.coveredFrom : undefined
+  return { days, updatedAt: obj.updatedAt, ...(coveredFrom && { coveredFrom }) }
 }
 
-/** 合并新取到的天数，只留最近 120 条日记录 */
+/** 合并新取到的天数，只留最近 120 条日记录，并维护已拉取覆盖的最早日期 */
 export function mergeImpressionsDays(
   previous: ImpressionsDailyCache | null,
   fresh: Record<string, DailyImpressions>,
   updatedAt: number,
+  requestedFrom?: string,
 ): ImpressionsDailyCache {
   const days = { ...(previous?.days ?? {}), ...fresh }
   const dates = Object.keys(days).sort()
-  for (const old of dates.slice(0, Math.max(0, dates.length - IMPRESSIONS_CACHE_LIMIT))) {
+  const overflow = Math.max(0, dates.length - IMPRESSIONS_CACHE_LIMIT)
+  for (const old of dates.slice(0, overflow)) {
     delete days[old]
   }
-  return { days, updatedAt }
+  const candidates = [previous?.coveredFrom, requestedFrom].filter(
+    (d): d is string => typeof d === 'string' && DATE_KEY.test(d),
+  )
+  let coveredFrom = candidates.length ? candidates.sort()[0] : undefined
+  // 如果超出 120 条被裁剪，覆盖起点不能早于仍保留的最早日期
+  if (coveredFrom && overflow > 0) {
+    const oldestKept = dates[overflow]
+    if (oldestKept && coveredFrom < oldestKept) coveredFrom = oldestKept
+  }
+  return { days, updatedAt, ...(coveredFrom && { coveredFrom }) }
 }
 
 /** 默认请求最近 14 天（含今天）；历史看板请求 91 天，覆盖昨天为止的 90 天 */

@@ -178,6 +178,9 @@ function extractBlockTexts(element: HTMLElement): BlockInfo[] {
 
   if (candidateElements.length > 0) {
     candidateElements.forEach((el) => {
+      if (el.closest('.dualfeed-article-entry, .dualfeed-article-studio, .dualfeed-inline-translation, .x-immersive-tweet-container')) {
+        return
+      }
       const tagName = el.tagName.toLowerCase()
       const isNativeHeading =
         tagName === 'h1' ||

@@ -25,12 +25,19 @@ describe('bookmark-interceptor', () => {
           'https://x.com/i/api/graphql/ghi/UserTweets?variables=%7B%22userId%22%3A%22789%22%7D',
         ),
       ).toBe(true)
+      // 查询参数里的 features 带有 moderator_badge_enabled，不能误判为 badge 接口而跳过
+      expect(
+        isTweetOrArticleUrl(
+          'https://x.com/i/api/graphql/Rf7jALCjMzGchW8lPvEIEw/UserOriginalsTimeline?variables=%7B%7D&features=%7B%22c9s_tweet_anatomy_moderator_badge_enabled%22%3Atrue%7D',
+        ),
+      ).toBe(true)
     })
 
     it('should ignore non-graphql or irrelevant urls', () => {
       expect(isTweetOrArticleUrl('https://x.com/home')).toBe(false)
       expect(isTweetOrArticleUrl('https://x.com/i/api/1.1/account/settings.json')).toBe(false)
       expect(isTweetOrArticleUrl('https://x.com/i/api/graphql/FetchScheduledTweets')).toBe(false)
+      expect(isTweetOrArticleUrl('https://x.com/i/api/graphql/I7FbT7Bfw_If9nT5q6PUQQ/ViewerBadgeCounts')).toBe(false)
     })
   })
 

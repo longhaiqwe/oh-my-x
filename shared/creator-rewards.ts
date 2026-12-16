@@ -1,6 +1,7 @@
 /**
  * 原创内容奖励（Original Content Rewards）数据类型定义与解析工具
  */
+import { decodeJetfuelTexts } from './creator-rewards-jp5'
 
 export interface CreatorRewardsRequirements {
   premium: boolean
@@ -29,11 +30,22 @@ export interface CreatorRewardsStats {
 export const TARGET_IMPRESSIONS_COUNT = 500000
 export const TARGET_IMPRESSIONS_TEXT = '500K'
 
+export interface CreatorRewardsOfficialPayout {
+  /** 保留 X 已格式化的单笔发放金额，例如 "$465.16" */
+  amount: string
+  /** 换算为整数美分的单笔金额，例如 46516 */
+  amountCents: number
+  /** X 显示的发放日期（YYYY-MM-DD，UTC 日历日），例如 "2026-12-04" */
+  payoutDate: string
+}
+
 interface CreatorRewardsPayout {
   /** 保留 X 已格式化的发放金额，包括真实的 $0.00 */
   paidAmount?: string
   /** X 显示的日历日期，不含时区或发放时间 */
   nextPayoutDate?: string
+  /** X 奖励页「付款」下方直接返回的历史单笔实发记录（按最新在前） */
+  payouts?: CreatorRewardsOfficialPayout[]
 }
 
 /** 页面阶段和收益发放信息独立于曝光读数。 */
@@ -47,21 +59,147 @@ export type CreatorRewardsObservation =
   | ({ kind: 'active'; updatedAt: number } & CreatorRewardsPayout)
 
 const PAYOUT_AMOUNT = /\$\d+(?:,\d{3})*\.\d{2}(?!\d)/
+const PAYOUT_AMOUNT_EXACT = /^\$\d+(?:,\d{3})*\.\d{2}$/
 const PAYOUT_DATE = /\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{1,2}, \d{4}(?!\d)/
+const PAYOUT_DATE_EXACT = /^(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{1,2}, \d{4}$/
+const PAID_LABEL_RE = /累计收益发放|(?:total|lifetime|all-time) payouts/i
+const NEXT_DATE_LABEL_RE = /下次发放日期|next payout date/i
+const PAYOUTS_SECTION_RE = /^(?:付款|payouts)$/i
 
-function parseDashboardPayout(text: string): CreatorRewardsPayout {
-  // 实测顺序是金额在「累计收益发放」之前，日期在「下次发放日期」之后。
+export function parseUsdToCents(amount: string): number | null {
+  if (!PAYOUT_AMOUNT_EXACT.test(amount)) return null
+  const cents = Number(amount.replace(/[$,.]/g, ''))
+  return Number.isSafeInteger(cents) ? cents : null
+}
+
+function parseEnglishCalendarDate(dateText: string): string | undefined {
+  const ms = Date.parse(`${dateText} UTC`)
+  return Number.isFinite(ms) ? new Date(ms).toISOString().slice(0, 10) : undefined
+}
+
+function normalizeOfficialPayouts(raw: unknown): CreatorRewardsOfficialPayout[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const byKey = new Map<string, CreatorRewardsOfficialPayout>()
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const rec = item as Partial<CreatorRewardsOfficialPayout>
+    if (typeof rec.amount !== 'string' || typeof rec.payoutDate !== 'string') continue
+    const amountCents = parseUsdToCents(rec.amount)
+    if (amountCents === null || amountCents <= 0) continue
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(rec.payoutDate) || !Number.isFinite(Date.parse(`${rec.payoutDate}T00:00:00Z`))) continue
+    // 同一天正常只有一笔；用 date+cents 去重以防重复节点。
+    const key = `${rec.payoutDate}:${amountCents}`
+    if (!byKey.has(key)) byKey.set(key, { amount: rec.amount, amountCents, payoutDate: rec.payoutDate })
+  }
+  const list = [...byKey.values()].sort((a, b) => b.payoutDate.localeCompare(a.payoutDate))
+  return list.length ? list : undefined
+}
+
+function parseDashboardPayoutFromTexts(texts: string[]): CreatorRewardsPayout {
+  let paidAmount: string | undefined
+  let nextPayoutDate: string | undefined
+  let nextDateIndex = -1
+
+  for (let i = 0; i < texts.length; i++) {
+    const item = texts[i]
+    if (!paidAmount && PAID_LABEL_RE.test(item)) {
+      for (let j = i - 1; j >= Math.max(0, i - 3); j--) {
+        if (PAYOUT_AMOUNT_EXACT.test(texts[j])) {
+          paidAmount = texts[j]
+          break
+        }
+      }
+    }
+    if (!nextPayoutDate && NEXT_DATE_LABEL_RE.test(item)) {
+      for (let j = i + 1; j <= Math.min(texts.length - 1, i + 3); j++) {
+        if (PAYOUT_DATE_EXACT.test(texts[j])) {
+          nextPayoutDate = parseEnglishCalendarDate(texts[j])
+          nextDateIndex = j
+          break
+        }
+      }
+    }
+  }
+
+  // 从「下次发放日期」的值之后（若无则从「付款 / Payouts」标题之后）扫描成对出现的实发金额与日期。
+  let startIndex = nextDateIndex >= 0 ? nextDateIndex + 1 : -1
+  if (startIndex < 0) {
+    const sectionIdx = texts.findIndex(item => PAYOUTS_SECTION_RE.test(item))
+    if (sectionIdx >= 0) startIndex = sectionIdx + 1
+  }
+
+  const rawPayouts: CreatorRewardsOfficialPayout[] = []
+  if (startIndex >= 0) {
+    for (let i = startIndex; i < texts.length - 1; i++) {
+      const a = texts[i]
+      const b = texts[i + 1]
+      if (PAYOUT_AMOUNT_EXACT.test(a) && PAYOUT_DATE_EXACT.test(b)) {
+        const amountCents = parseUsdToCents(a)
+        const payoutDate = parseEnglishCalendarDate(b)
+        if (amountCents !== null && amountCents > 0 && payoutDate) {
+          rawPayouts.push({ amount: a, amountCents, payoutDate })
+          i++
+        }
+      } else if (PAYOUT_DATE_EXACT.test(a) && PAYOUT_AMOUNT_EXACT.test(b)) {
+        const amountCents = parseUsdToCents(b)
+        const payoutDate = parseEnglishCalendarDate(a)
+        if (amountCents !== null && amountCents > 0 && payoutDate) {
+          rawPayouts.push({ amount: b, amountCents, payoutDate })
+          i++
+        }
+      }
+    }
+  }
+
+  const payouts = normalizeOfficialPayouts(rawPayouts)
+  return {
+    ...(paidAmount && { paidAmount }),
+    ...(nextPayoutDate && { nextPayoutDate }),
+    ...(payouts && { payouts }),
+  }
+}
+
+function parseDashboardPayout(text: string, jp5Texts: string[] | null): CreatorRewardsPayout {
+  if (jp5Texts) {
+    const structured = parseDashboardPayoutFromTexts(jp5Texts)
+    if (structured.paidAmount || structured.nextPayoutDate || structured.payouts) return structured
+  }
+  // 降级：纯文本或页面 DOM 文本。实测顺序是金额在「累计收益发放」之前，日期在「下次发放日期」之后。
   // 二进制控制字段隔开相邻文本。仅在各自标签附近取值，避免读取规则里的最低发放金额。
-  const paidLabel = /累计收益发放|(?:total|lifetime|all-time) payouts/i.exec(text)
-  const dateLabel = /下次发放日期|next payout date/i.exec(text)
+  const paidLabel = PAID_LABEL_RE.exec(text)
+  const dateLabel = NEXT_DATE_LABEL_RE.exec(text)
   const paidAmount = paidLabel
     ? Array.from(text.slice(Math.max(0, paidLabel.index - 100), paidLabel.index).matchAll(new RegExp(PAYOUT_AMOUNT, 'g'))).at(-1)?.[0]
     : undefined
-  const dateText = dateLabel ? text.slice(dateLabel.index + dateLabel[0].length, dateLabel.index + dateLabel[0].length + 100).match(PAYOUT_DATE)?.[0] : undefined
-  const dateMs = dateText ? Date.parse(`${dateText} UTC`) : NaN
+  const dateMatch = dateLabel
+    ? text.slice(dateLabel.index + dateLabel[0].length, dateLabel.index + dateLabel[0].length + 100).match(PAYOUT_DATE)
+    : null
+  const nextPayoutDate = dateMatch?.[0] ? parseEnglishCalendarDate(dateMatch[0]) : undefined
+
+  // 纯文本（例如页面 DOM innerText）下也能提取「下次发放日期」之后的单笔记录。
+  let payouts: CreatorRewardsOfficialPayout[] | undefined
+  if (dateLabel && dateMatch && dateMatch.index !== undefined) {
+    const tailStart = dateLabel.index + dateLabel[0].length + dateMatch.index + dateMatch[0].length
+    const tail = text.slice(tailStart)
+    const lines = tail.split(/[\r\n\x00-\x1f]+/).map(s => s.trim()).filter(Boolean)
+    const rawPayouts: CreatorRewardsOfficialPayout[] = []
+    for (let i = 0; i < lines.length - 1; i++) {
+      if (PAYOUT_AMOUNT_EXACT.test(lines[i]) && PAYOUT_DATE_EXACT.test(lines[i + 1])) {
+        const amountCents = parseUsdToCents(lines[i])
+        const payoutDate = parseEnglishCalendarDate(lines[i + 1])
+        if (amountCents !== null && amountCents > 0 && payoutDate) {
+          rawPayouts.push({ amount: lines[i], amountCents, payoutDate })
+          i++
+        }
+      }
+    }
+    payouts = normalizeOfficialPayouts(rawPayouts)
+  }
+
   return {
     ...(paidAmount && { paidAmount }),
-    ...(Number.isFinite(dateMs) && { nextPayoutDate: new Date(dateMs).toISOString().slice(0, 10) }),
+    ...(nextPayoutDate && { nextPayoutDate }),
+    ...(payouts && { payouts }),
   }
 }
 
@@ -70,12 +208,14 @@ export function parseCreatorRewardsPageState(raw: unknown): CreatorRewardsPageSt
     const value = typeof raw === 'string' ? JSON.parse(raw) : raw
     if (!Number.isFinite(value?.updatedAt) || value.updatedAt <= 0) return null
     if (value.stage === 'active') {
-      const { updatedAt, paidAmount, nextPayoutDate } = value
+      const { updatedAt, paidAmount, nextPayoutDate, payouts } = value
+      const validPayouts = normalizeOfficialPayouts(payouts)
       return {
         stage: 'active', updatedAt,
         ...(typeof paidAmount === 'string' && paidAmount.match(PAYOUT_AMOUNT)?.[0] === paidAmount && { paidAmount }),
         ...(typeof nextPayoutDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(nextPayoutDate) &&
           Number.isFinite(Date.parse(`${nextPayoutDate}T00:00:00Z`)) && { nextPayoutDate }),
+        ...(validPayouts && { payouts: validPayouts }),
       }
     }
     if (['tracking', 'application', 'under_review'].includes(value.stage)) return { stage: value.stage, updatedAt: value.updatedAt }
@@ -85,11 +225,17 @@ export function parseCreatorRewardsPageState(raw: unknown): CreatorRewardsPageSt
 
 /** 同时识别进度与申请阶段。2026-11-19 实测申请页含 application_next 和 select_posts。 */
 export function parseCreatorRewardsObservation(payload: ArrayBuffer | Uint8Array | string): CreatorRewardsObservation | null {
-  const text = typeof payload === 'string' ? payload : new TextDecoder().decode(payload)
+  const bytes = typeof payload === 'string'
+    ? null
+    : payload instanceof Uint8Array ? payload : new Uint8Array(payload)
+  const text = bytes ? new TextDecoder().decode(bytes) : payload as string
   // 普通 HTML 外壳、登录页、预载脚本均不能作为达标凭据。
   if (/<(?:!doctype|html|script)\b/i.test(text)) return null
-  if (text.includes('page!creators_original_content_rewards') && /\bsection[\x00-\x20]+dashboard\b/.test(text)) {
-    return { kind: 'active', updatedAt: Date.now(), ...parseDashboardPayout(text) }
+  const isDashboardBinary = text.includes('page!creators_original_content_rewards') && /\bsection[\x00-\x20]+dashboard\b/.test(text)
+  const isDashboardDom = typeof payload === 'string' && PAID_LABEL_RE.test(text) && NEXT_DATE_LABEL_RE.test(text)
+  if (isDashboardBinary || isDashboardDom) {
+    const jp5Texts = bytes ? decodeJetfuelTexts(bytes) : null
+    return { kind: 'active', updatedAt: Date.now(), ...parseDashboardPayout(text, jp5Texts) }
   }
   if (!REWARDS_PAGE_MARKERS.some(marker => text.includes(marker))) {
     const reviewRoute = text.includes('creators_original_content_rewards') && text.includes('under_review_done') && text.includes('/creators/studio')

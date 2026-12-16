@@ -18,6 +18,7 @@ import {
   XF_BRIDGE_MARKER,
   SCHEDULED_TWEETS_TYPE,
   BOOKMARK_METRICS_TYPE,
+  VIEW_METRICS_TYPE,
   REPLY_POSTED_TYPE,
   USER_METRICS_TYPE,
   CREATOR_REWARDS_TYPE,
@@ -65,6 +66,11 @@ import {
   getBookmarkOwnerIds,
   isArticleBookmarkButton,
 } from '../shared/bookmark-interceptor'
+import {
+  extractViewMetrics,
+  getTweetViewOwnerIds,
+  readViewCountFromTweetNode,
+} from '../shared/view-interceptor'
 import {
   isCreateTweetUrl,
   extractInReplyToTweetId,
@@ -806,6 +812,53 @@ export default defineContentScript({
     const bookmarkMetricsCache: Record<string, number> = {}
     const bookmarkFallbackCache: Record<string, number> = {}
 
+    const VIEW_METRICS_KEY = 'xf_view_metrics_last'
+    const viewMetricsCache: Record<string, number> = {}
+    try {
+      const raw = sessionStorage.getItem(VIEW_METRICS_KEY)
+      if (raw) {
+        const parsed = JSON.parse(raw)
+        if (parsed && typeof parsed === 'object') {
+          Object.assign(viewMetricsCache, parsed)
+        }
+      }
+    } catch {
+      // ignore
+    }
+
+    function handleViews(data: unknown) {
+      try {
+        const metrics = extractViewMetrics(data)
+        const entries = Object.entries(metrics)
+        if (entries.length === 0) return
+
+        let updated = false
+        for (const [id, count] of entries) {
+          if (viewMetricsCache[id] === undefined || count > viewMetricsCache[id]) {
+            viewMetricsCache[id] = count
+            updated = true
+          }
+        }
+
+        if (!updated) return
+
+        try {
+          sessionStorage.setItem(VIEW_METRICS_KEY, JSON.stringify(viewMetricsCache))
+        } catch {
+          // ignore
+        }
+
+        annotateViewsInDom()
+        window.postMessage(
+          { type: VIEW_METRICS_TYPE, payload: metrics, __xf: XF_BRIDGE_MARKER },
+          '*',
+        )
+        debug('已广播曝光指标', entries.length, '条', metrics)
+      } catch (e) {
+        debug('曝光解析/发送失败', e)
+      }
+    }
+
     function handleBookmarks(data: unknown) {
       try {
         const metrics = extractBookmarkMetrics(data)
@@ -921,8 +974,11 @@ export default defineContentScript({
       // 排期：URL 命中后仍由 extractScheduledItems 做结构校验
       if (isScheduledUrl(url)) handleScheduled(data)
       if (isScheduledMutationUrl(url)) scheduleScheduledRefetch()
-      // 推文/长文书签指标
-      if (isTweetOrArticleUrl(url)) handleBookmarks(data)
+      // 推文/长文书签与曝光指标
+      if (isTweetOrArticleUrl(url)) {
+        handleBookmarks(data)
+        handleViews(data)
+      }
       // 用户粉丝与关注指标
       if (isUserOrTimelineUrl(url)) handleUserMetrics(data)
       // 回复推文接口
@@ -1534,8 +1590,180 @@ export default defineContentScript({
       }
     }
 
+    function findViewCountInObj(obj: any, ownerIds: string[], depth = 0, seen = new WeakSet()): number | null {
+      if (!obj || !ownerIds.length || depth > 6 || typeof obj !== 'object') return null
+      if (typeof Node !== 'undefined' && obj instanceof Node) return null
+      if (typeof Window !== 'undefined' && obj instanceof Window) return null
+      if (seen.has(obj)) return null
+      seen.add(obj)
+
+      const objId = obj.rest_id ?? obj.restId ?? obj.id_str ?? obj.legacy?.id_str ?? obj.id
+      const articleId = obj.article?.rest_id ?? obj.article?.article_results?.result?.rest_id
+      if (
+        (typeof objId === 'string' && ownerIds.includes(objId)) ||
+        (typeof articleId === 'string' && ownerIds.includes(articleId))
+      ) {
+        const count = readViewCountFromTweetNode(obj)
+        if (count !== null) return count
+      }
+
+      for (const [k, val] of Object.entries(obj)) {
+        if (!val || typeof val !== 'object') continue
+        if (
+          k === 'core' ||
+          k === 'profile_image_shape' ||
+          k === 'entities' ||
+          k === 'media' ||
+          k === 'symbols' ||
+          k === 'urls' ||
+          k === 'user_mentions' ||
+          k === 'viewerUser' ||
+          k === 'quoted_status' ||
+          k === 'quoted_status_result'
+        ) {
+          continue
+        }
+        const found = findViewCountInObj(val, ownerIds, depth + 1, seen)
+        if (typeof found === 'number' && !isNaN(found)) return found
+      }
+      return null
+    }
+
+    function extractViewsFromFiber(element: Element | null, ownerIds: string[]): number | null {
+      if (!element || !ownerIds.length) return null
+      try {
+        // 1. 快路径：X 列表推文卡片通常把 tweet 对象直接挂在 article 祖先 Fiber 的 memoizedProps.tweet 上
+        const rootKeys = Object.keys(element)
+        const rootFiberKey = rootKeys.find((k) => k.startsWith('__reactFiber$'))
+        let fastFiber = rootFiberKey ? (element as any)[rootFiberKey] : null
+        let fastDepth = 0
+        while (fastFiber && fastDepth < 25) {
+          const tweet = fastFiber.memoizedProps?.tweet
+          if (tweet && typeof tweet === 'object') {
+            const tid = tweet.id_str ?? tweet.rest_id ?? tweet.legacy?.id_str
+            const aid = tweet.article?.rest_id ?? tweet.article?.article_results?.result?.rest_id
+            if (
+              (typeof tid === 'string' && ownerIds.includes(tid)) ||
+              (typeof aid === 'string' && ownerIds.includes(aid))
+            ) {
+              const count = readViewCountFromTweetNode(tweet)
+              if (count !== null) return count
+            }
+          }
+          fastFiber = fastFiber.return
+          fastDepth++
+        }
+
+        // 2. 通用兜底：向上遍历 DOM 与 Fiber 属性
+        let curr: any = element
+        for (let i = 0; i < 12 && curr; i++) {
+          const keys = Object.keys(curr)
+          const fiberKey = keys.find((k) => k.startsWith('__reactFiber$'))
+          const propsKey = keys.find((k) => k.startsWith('__reactProps$'))
+
+          const props = propsKey ? curr[propsKey] : null
+          if (props) {
+            const count = findViewCountInObj(props, ownerIds)
+            if (typeof count === 'number' && !isNaN(count)) return count
+          }
+
+          let fiber = fiberKey ? curr[fiberKey] : null
+          let depth = 0
+          while (fiber && depth < 30) {
+            const memoized = fiber.memoizedProps
+            if (memoized) {
+              const count = findViewCountInObj(memoized, ownerIds)
+              if (typeof count === 'number' && !isNaN(count)) return count
+            }
+            fiber = fiber.return
+            depth++
+          }
+
+          curr = curr.parentElement
+        }
+      } catch {
+        // ignore
+      }
+      return null
+    }
+
+    /**
+     * 在 MAIN world 中扫描推文卡片，按本帖 ID 写入 data-xf-view-count，
+     * 供 isolated world 的浏览量按钮、爆款雷达和数据比例徽章复用。
+     */
+    function annotateViewsInDom() {
+      try {
+        const articles = document.querySelectorAll<HTMLElement>('article[data-testid="tweet"]')
+        articles.forEach((article) => {
+          // 跳过嵌套推文或长文正文内嵌入的推文，避免与外层归属混淆
+          if (article.parentElement?.closest('article[data-testid="tweet"]')) return
+          if (article.closest('[data-testid="twitterArticleRichTextView"]')) return
+
+          const candidateIds = getTweetViewOwnerIds(article, location.pathname)
+          if (candidateIds.length === 0) {
+            if (article.hasAttribute('data-xf-view-count')) {
+              article.removeAttribute('data-xf-view-count')
+              article.removeAttribute('data-xf-view-tweet-id')
+            }
+            return
+          }
+
+          const primaryId = candidateIds[0]
+          const matchedId = candidateIds.find((id) => typeof viewMetricsCache[id] === 'number')
+          const cachedCount: number | undefined = matchedId ? viewMetricsCache[matchedId] : undefined
+          // 始终读取当前渲染节点的 React Fiber 实时值，并与缓存取较大值，避免长时间打开同一标签页时被 sessionStorage 旧缓存锁死
+          const fiberCount = extractViewsFromFiber(article, candidateIds)
+
+          let finalCount: number | undefined
+          if (fiberCount !== null && cachedCount !== undefined) {
+            finalCount = Math.max(fiberCount, cachedCount)
+          } else if (fiberCount !== null) {
+            finalCount = fiberCount
+          } else {
+            finalCount = cachedCount
+          }
+
+          if (
+            finalCount !== undefined &&
+            (viewMetricsCache[primaryId] === undefined || finalCount > viewMetricsCache[primaryId])
+          ) {
+            viewMetricsCache[primaryId] = finalCount
+            try {
+              sessionStorage.setItem(VIEW_METRICS_KEY, JSON.stringify(viewMetricsCache))
+            } catch {
+              // ignore
+            }
+          }
+
+          const prevCount = article.getAttribute('data-xf-view-count')
+          const prevId = article.getAttribute('data-xf-view-tweet-id')
+
+          if (finalCount === undefined) {
+            // 虚拟列表复用 DOM 节点换成了另一条推文：清掉旧推文残留曝光数
+            if (prevId && !candidateIds.includes(prevId)) {
+              article.removeAttribute('data-xf-view-count')
+              article.removeAttribute('data-xf-view-tweet-id')
+              article.dispatchEvent(new CustomEvent('xf-view-count-updated', { bubbles: true }))
+            }
+            return
+          }
+
+          const countStr = String(finalCount)
+          const resolvedId = matchedId ?? primaryId
+          if (prevCount === countStr && prevId === resolvedId) return
+
+          article.setAttribute('data-xf-view-count', countStr)
+          article.setAttribute('data-xf-view-tweet-id', resolvedId)
+          article.dispatchEvent(new CustomEvent('xf-view-count-updated', { bubbles: true }))
+        })
+      } catch {
+        // ignore
+      }
+    }
+
     function runAllDomAnnotations() {
       annotateBookmarksInDom()
+      annotateViewsInDom()
       annotateUserFollowersInDom()
       annotateReplyTargets()
     }
