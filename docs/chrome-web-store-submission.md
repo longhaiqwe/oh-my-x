@@ -2,6 +2,14 @@
 
 后续发布默认按 [Chrome 原生界面送审流程](chrome-native-review-workflow.md) 操作（2026-11-12 用户确认）。本文保留历次提交记录；旧版本的字段模板不作为当前填写依据。
 
+## 2026-12-17：3.5.0 已通过官方 API 送审（待审核）
+
+- 线上已核对为 3.4.2；3.5.0 纳入沉浸式翻译与视频双语字幕（ASR）、列表页浏览量补回、搜索可视化日历日期选择、回复框工具栏遮挡修复、xAI（Grok）预设与 MIT 许可证，以及原创内容奖励 14 天发薪周期预估与实发误差对比。
+- 8 项 API 权限不变；必需主机权限新增 `https://cdn.syndication.twimg.com/*`（无 Cookie 读取推文公开视频元数据支持视频字幕音频提取），已同步更新 `PRIVACY.md`、中英文商品说明、主机权限理由与测试说明。
+- 类型检查、147 个测试文件的 1,750 项测试、生产构建、OCR ZIP 打包审计与 32 组 Playwright 奖励视觉校验均通过；[GitHub v3.5.0](https://github.com/longhaiqwe/oh-my-x/releases/tag/v3.5.0) 已发布。
+- 已完成 Chrome Web Store API v2 OAuth 配置（本机 `~/.config/oh-my-x/chrome-web-store.json`）；北京时间约 00:11 通过 `npm run store -- upload` 与 `npm run store -- publish` 提交审核，接口回查状态为 `PENDING_REVIEW · 3.5.0`（通过审核后自动发布）。
+- 详见 [3.5.0 发布与送审记录](releases/v3.5.0-store.md)。
+
 ## 2026-11-25：3.4.2 修复 Blue Argon，已送审
 
 - 线上 3.4.1；3.4.2 移除 OCR 的两处远程可执行代码路径。扩展权限不变。
