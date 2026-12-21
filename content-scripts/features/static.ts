@@ -38,12 +38,14 @@ import {
 import {
   changeRadarWidth,
 } from '../options/radar'
+import { applyAppFrameLayout } from './app-frame-layout'
 import type { ExtensionSettings } from '../../shared/settings'
 import type { SettingKey } from '../../storage-keys'
 
 type FeatureData = ExtensionSettings
 
 export const staticFeatures: Record<string, (data: FeatureData) => void> = {
+  appFrame: applyAppFrameLayout,
   timeline: (data) => {
     changeTimelineWidth(data[KeyTimelineWidth], data[KeySidebarColumn])
     changeTweetButton(data[KeyTweetButton], data[KeyNavigationButtonsLabels])
@@ -121,8 +123,11 @@ export function applyChangedStaticFeatures(
   data: FeatureData,
   changedKeys: Iterable<SettingKey>,
 ) {
-  const keys = new Set(changedKeys)
-  if ([...keys].some((key) => TIMELINE_KEYS.has(key))) staticFeatures.timeline(data)
-  if ([...keys].some((key) => NAVIGATION_KEYS.has(key))) staticFeatures.navigation(data)
-  if ([...keys].some((key) => SIDEBAR_KEYS.has(key))) staticFeatures.sidebar(data)
+  const keys = [...new Set(changedKeys)]
+  if (keys.some((key) => TIMELINE_KEYS.has(key) || NAVIGATION_KEYS.has(key) || SIDEBAR_KEYS.has(key))) {
+    staticFeatures.appFrame(data)
+  }
+  if (keys.some((key) => TIMELINE_KEYS.has(key))) staticFeatures.timeline(data)
+  if (keys.some((key) => NAVIGATION_KEYS.has(key))) staticFeatures.navigation(data)
+  if (keys.some((key) => SIDEBAR_KEYS.has(key))) staticFeatures.sidebar(data)
 }
