@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+## 3.6.0 - 2026-12-24
+
+### Features
+
+- **Full X Web (`x-web`) redesign compatibility**: Add a unified DOM layer (`shared/x-dom.ts`) supporting X's new `[data-app-frame]` layout alongside legacy X across timelines, detail pages, composers, XChat Quote my posts, hover cards, profile actions, notification cards, view/bookmark/follower counters, viral radar, reply/interaction helpers, Rewind, spam scanner, translation, and `abs.twimg.com/x-web/` GraphQL query ID and profile Fiber metric extraction; add toggles for new navigation items (Calls, Creator Studio, Favorites, My Lists).
+- **Article top stats bar**: Show replies, reposts, likes, bookmarks, views, and viral velocity badges below the title and reading time on new X Article pages, synced with bottom controls while ignoring embedded quoted posts.
+- **AI service & ASR enhancements**: Add the **Gemini** preset (`generativelanguage.googleapis.com/v1beta/openai`, default `gemini-2.5-flash`) with JSON-mode and error-array support; save per-provider API keys and models independently (`aiServiceProfiles`); add one-click **Fetch models** with searchable picker; add **Test connection** to ASR settings using a locally generated silent WAV probe.
+- **Immersive translation & video subtitle upgrades**: Add a **Native language** setting for X Article side-by-side studio (8-language detection including Spanish, French, and German) so the entry only appears on non-native articles; prefer native HLS WebVTT subtitle renditions before falling back to local audio extraction + ASR; improve batch translation resilience with `<think>`/code-fence stripping and isolated retries for untranslated items.
+
+### Fixes & Improvements
+
+- Throttle video and tweet translation DOM observers, refine subtitle overlay responsive layout and idle fade behavior, and annotate HLS video sources from page state.
+- Improve XChat composer mounting, bookmark counter alignment on x-web action pills, profile header follower badges, and add x-web fixtures, unit tests, and extension integration tests.
+
+### Permissions
+
+- No new extension or host permissions compared with 3.5.0. Updated `PRIVACY.md` to document per-provider AI profiles, model list fetches, ASR connection testing, and cookie-free HLS native WebVTT subtitle reading.
+
 ## 3.5.0 - 2026-12-16
 
 ### Features
