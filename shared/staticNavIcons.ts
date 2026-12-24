@@ -1,14 +1,18 @@
 import {
   KeyArticlesButton,
   KeyBookmarksButton,
+  KeyCallsButton,
   KeyChatMoneyButton,
+  KeyCreatorStudioButton,
   KeyExploreButton,
+  KeyFavoriteBloggersNavEnabled,
   KeyGrokButton,
   KeyMessagesButton,
   KeyMoreMenuButton,
   KeyNotificationsButton,
   KeyInspirationButton,
   KeyProfileButton,
+  KeyQuickListNavEnabled,
   KeyRadarButton,
   KeyXPremiumButton,
 } from '../storage-keys'
@@ -51,6 +55,13 @@ export const STATIC_NAV_ITEMS: StaticNavItem[] = [
     innerHTML: '<g><path d="M20.7 11.7c0-4.48-3.844-8.2-8.699-8.2-4.854 0-8.698 3.72-8.698 8.2v.015l-.001.014c-.02.667.09 1.225.25 1.767.083.28.176.545.276.839.098.285.202.595.288.918.177.663.284 1.401.156 2.271-.086.582-.274 1.191-.582 1.855 1.264.375 2.55.053 4.013-.599l.455-.203.437.242c1.07.594 1.917 1.08 3.406 1.08 4.855 0 8.7-3.72 8.7-8.199zm2 0c0 5.683-4.84 10.2-10.699 10.2-1.784 0-2.96-.555-3.95-1.095-1.876.768-4.02 1.2-6.245-.075l-.885-.505.524-.875c.54-.904.77-1.581.848-2.118.078-.526.02-.98-.11-1.463-.066-.25-.15-.502-.247-.788-.095-.277-.204-.59-.301-.92-.199-.674-.36-1.449-.332-2.39C1.322 6.002 6.154 1.5 12.002 1.5c5.859 0 10.7 4.518 10.7 10.2z"></path></g>',
   },
   {
+    id: 'calls',
+    storageKey: KeyCallsButton,
+    label: '呼叫',
+    viewBox: '0 0 24 24',
+    innerHTML: '<g><path d="M3 6.42A3.4 3.4 0 0 1 6.42 3h3.2l2.6 5.2-1.53 1.52a7 7 0 0 0 3.58 3.59l1.53-1.53 5.2 2.6v3.2A3.4 3.4 0 0 1 17.58 21 14.6 14.6 0 0 1 3 6.42m2 0C5 13.37 10.63 19 17.58 19c.78 0 1.42-.64 1.42-1.42v-1.96l-2.8-1.4-1 .99-.46.46-.61-.24a9.3 9.3 0 0 1-5.56-5.56l-.24-.61.46-.47 1-.99L8.38 5H6.41C5.64 5 5 5.64 5 6.42"></path></g>',
+  },
+  {
     id: 'grok',
     storageKey: KeyGrokButton,
     label: 'Grok',
@@ -70,6 +81,13 @@ export const STATIC_NAV_ITEMS: StaticNavItem[] = [
     label: '历史',
     viewBox: '0 0 24 24',
     innerHTML: '<g><path d="M4 4.5C4 3.12 5.119 2 6.5 2h11C18.881 2 20 3.12 20 4.5v18.44l-8-5.71-8 5.71V4.5zM6.5 4c-.276 0-.5.22-.5.5v14.56l6-4.29 6 4.29V4.5c0-.28-.224-.5-.5-.5h-11z"></path></g>',
+  },
+  {
+    id: 'creatorStudio',
+    storageKey: KeyCreatorStudioButton,
+    label: '创作者工作室',
+    viewBox: '0 0 24 24',
+    innerHTML: '<g><path fill-rule="evenodd" d="M21 5.61a10 10 0 0 1-3 7.14v4a4 4 0 0 1-1.17 2.84l-4.27 4.26-1.93-5.81-4.67-4.67-5.81-1.93 4.27-4.27A4 4 0 0 1 7.24 6h4.01a10 10 0 0 1 7.14-3H21zM12.65 17.8l.79 2.36 1.98-1.98a2 2 0 0 0 .58-1.41v-2.12zM18.4 5a8 8 0 0 0-5.82 2.52L7.9 12.48l3.63 3.63 4.97-4.67A8 8 0 0 0 19 5.6V5zM7.24 8a2 2 0 0 0-1.41.59l-1.98 1.97 2.36.79L9.36 8z" clip-rule="evenodd"></path><path d="M5.47 16.24v.02l-.02.06a13 13 0 0 0-.21 1.1q-.12.67-.2 1.53a19 19 0 0 0 2.64-.4l.06-.02h.01l.5 1.94H8.2l-.07.03a15 15 0 0 1-1.22.24c-.78.13-1.84.26-2.92.26H3v-1a18 18 0 0 1 .52-4.21v-.03z"></path></g>',
   },
   {
     id: 'articles',
@@ -99,7 +117,21 @@ export const STATIC_NAV_ITEMS: StaticNavItem[] = [
     viewBox: '0 0 24 24',
     innerHTML: '<g><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm.31-8.86c-1.77-.45-2.34-.94-2.34-1.67 0-.84.79-1.43 2.1-1.43 1.38 0 1.9.66 1.94 1.64h1.71c-.05-1.34-.87-2.57-2.49-2.97V5H10.9v1.69c-1.51.32-2.72 1.3-2.72 2.81 0 1.79 1.49 2.69 3.66 3.21 1.95.46 2.34 1.15 2.34 1.87 0 .53-.39 1.39-2.1 1.39-1.6 0-2.23-.72-2.32-1.64H8.04c.1 1.7 1.36 2.66 2.86 2.97V19h2.34v-1.67c1.52-.29 2.72-1.16 2.73-2.77-.01-2.2-1.9-2.96-3.66-3.42z"></path></g>',
   },
-  // 下面两个 X 导航栏里没有，入口由插件添加（content-scripts/options/creator-nav.ts）；图标取自 X 的 Radar 页标题和创作者工作室
+  // 下面四个是插件添加到左侧导航栏的入口（收藏、我的列表、Radar、灵感）
+  {
+    id: 'favorites',
+    storageKey: KeyFavoriteBloggersNavEnabled,
+    label: '收藏',
+    viewBox: '0 0 24 24',
+    innerHTML: '<g><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="m12 3 2.8 5.7 6.3.9-4.6 4.4 1.1 6.2-5.6-2.9-5.6 2.9 1.1-6.2L3 9.6l6.2-.9Z"></path></g>',
+  },
+  {
+    id: 'quickListsNav',
+    storageKey: KeyQuickListNavEnabled,
+    label: '我的列表',
+    viewBox: '0 0 24 24',
+    innerHTML: '<g><path d="M3 4.5C3 3.12 4.12 2 5.5 2h13C19.88 2 21 3.12 21 4.5v15c0 1.38-1.12 2.5-2.5 2.5h-13C4.12 22 3 20.88 3 19.5v-15zM5.5 4c-.28 0-.5.22-.5.5v15c0 .28.22.5.5.5h13c.28 0 .5-.22.5-.5v-15c0-.28-.22-.5-.5-.5h-13zM16 10H8V8h8v2zm-8 2h8v2H8v-2zm0 4h5v2H8v-2z"></path></g>',
+  },
   {
     id: 'radar',
     storageKey: KeyRadarButton,

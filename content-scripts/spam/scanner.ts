@@ -1,3 +1,4 @@
+import { findTweets, TWEET_SELECTOR } from '../../shared/x-dom'
 import { describeAiError } from '../../shared/ai-error'
 import { t } from '../../shared/i18n'
 import { evaluateSpam } from '../../shared/spam-rules'
@@ -487,13 +488,13 @@ function isConversationLabel(label: string): boolean {
 }
 
 function tweetsIn(root: ParentNode): HTMLElement[] {
-  return Array.from(root.querySelectorAll<HTMLElement>('article[data-testid="tweet"]'))
+  return findTweets(root)
 }
 
 function nearestTweetAncestor(start: Element | null): HTMLElement | null {
   let el = start?.parentElement ?? null
   while (el) {
-    if (el.querySelector('article[data-testid="tweet"]')) return el
+    if (el.querySelector(TWEET_SELECTOR)) return el
     el = el.parentElement
   }
   return null
@@ -514,7 +515,7 @@ export function collectConversationRoots(root: ParentNode = document): HTMLEleme
 
   for (const el of root.querySelectorAll<HTMLElement>('[aria-label]')) {
     if (!isConversationLabel(el.getAttribute('aria-label') || '')) continue
-    if (el.querySelector('article[data-testid="tweet"]')) found.add(el)
+    if (el.querySelector(TWEET_SELECTOR)) found.add(el)
   }
 
   for (const back of root.querySelectorAll('[data-testid="app-bar-back"]')) {
@@ -533,11 +534,11 @@ export function collectConversationRoots(root: ParentNode = document): HTMLEleme
 /** 主帖在 articles 里的位置；主帖和行内回复框都不在页面上时返回 -1 */
 function findMainTweetIndex(scopeRoot: HTMLElement, articles: HTMLElement[], statusId?: string): number {
   if (statusId) {
-    const matched = articles.findIndex((art) => art.querySelector(`a[href*="/status/${statusId}"]`))
+    const matched = articles.findIndex((art) => extractTweetId(art) === statusId)
     if (matched !== -1) return matched
   }
 
-  const composer = scopeRoot.querySelector('[data-testid="inline_reply_offscreen"]')
+  const composer = scopeRoot.querySelector('[data-testid="inline_reply_offscreen"], main [data-composer] textarea')
   if (composer) {
     let lastBefore = -1
     for (let i = 0; i < articles.length; i++) {
@@ -770,12 +771,12 @@ export function cleanupOrphanReplacements() {
     while (next && next.matches?.('[data-xf-spam-hidden-replacement]')) {
       next = next.nextElementSibling
     }
-    if (!next || !next.matches?.('article[data-testid="tweet"]') || next.getAttribute(STATE_ATTR) !== 'hidden') {
+    if (!next || !next.matches?.(TWEET_SELECTOR) || next.getAttribute(STATE_ATTR) !== 'hidden') {
       rep.remove()
     }
   })
 
-  document.querySelectorAll<HTMLElement>(`article[data-testid="tweet"][${STATE_ATTR}="hidden"]`).forEach((article) => {
+  findTweets().filter(article => article.getAttribute(STATE_ATTR) === 'hidden').forEach((article) => {
     let prev = article.previousElementSibling
     const toRemove: HTMLElement[] = []
     let kept = false
@@ -794,9 +795,9 @@ export function cleanupAllSpamArtifacts() {
   removeScrollStabilityStyles()
   document.querySelectorAll<HTMLElement>('[data-xf-spam-hidden-replacement]').forEach((el) => el.remove())
   document.querySelectorAll<HTMLElement>('.x-focus-spam-placeholder').forEach((el) => el.remove())
-  document.querySelectorAll<HTMLElement>('article[data-testid="tweet"]').forEach(resetArticleSpamState)
+  findTweets().forEach(resetArticleSpamState)
   removeAiBadges()
-  return document.querySelectorAll('article[data-testid="tweet"]').length
+  return findTweets().length
 }
 
 let observer: MutationObserver | null = null

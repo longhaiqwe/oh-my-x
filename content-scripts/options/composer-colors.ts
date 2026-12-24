@@ -8,6 +8,7 @@ function syncColor(toolbar: HTMLElement) {
   // Refactoring UI §2.2 / §7.3：复用相邻原生图标的颜色，不继承正文色，也不取禁用按钮。
   const source = [...toolbar.querySelectorAll<SVGElement>('svg')].find(icon =>
     !icon.closest(CUSTOM) &&
+    !icon.closest('[data-truncator]') &&
     !!icon.closest('button, [role="button"]') &&
     !icon.closest(':disabled, [aria-disabled="true"], [hidden]'),
   )

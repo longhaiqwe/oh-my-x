@@ -1,3 +1,5 @@
+import { PROFILE_LINK_SELECTOR } from './x-dom'
+
 export interface OwnPost {
   id: string
   handle: string
@@ -39,7 +41,9 @@ function getThumbnail(tweet: any, article: any): string | null {
 }
 
 export function getOwnHandle(): string | null {
-  const link = document.querySelector<HTMLAnchorElement>('a[data-testid="AppTabBar_Profile_Link"]')
+  const viewer = document.documentElement.getAttribute('data-xf-viewer-handle')
+  if (viewer && /^[A-Za-z0-9_]{1,15}$/.test(viewer)) return viewer
+  const link = document.querySelector<HTMLAnchorElement>(PROFILE_LINK_SELECTOR)
   if (!link) return null
   try { return new URL(link.href, location.origin).pathname.match(/^\/([A-Za-z0-9_]{1,15})\/?$/)?.[1] || null }
   catch { return null }

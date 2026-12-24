@@ -1,3 +1,4 @@
+import { extractAuthorNameElement } from './parse-tweet'
 import { dig, isTargetTweet, tweetAuthor, tweetRestId, unwrapTweet } from './graphql-tweet'
 
 export interface TweetMediaItem {
@@ -152,6 +153,8 @@ function matchStatus(path: string): StatusRef | null {
 
 /** 推文内第一个带数字 ID 的 status 链接 */
 function statusFromLinks(tweetElement: HTMLElement): StatusRef | null {
+  const own = matchStatus(tweetElement.dataset.href || '')
+  if (own) return own
   const links = Array.from(tweetElement.querySelectorAll<HTMLAnchorElement>('a[href*="/status/"]'))
   for (const link of links) {
     const status = matchStatus(link.getAttribute('href') || '')
@@ -171,7 +174,7 @@ function statusFromPageUrl(href: string): StatusRef | null {
 }
 
 function handleFromUserName(tweetElement: HTMLElement): string | null {
-  const text = tweetElement.querySelector('[data-testid="User-Name"]')?.textContent || ''
+  const text = extractAuthorNameElement(tweetElement)?.textContent || ''
   return text.match(/@([a-zA-Z0-9_]+)/)?.[1] ?? null
 }
 

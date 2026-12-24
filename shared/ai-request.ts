@@ -17,6 +17,7 @@ export type AiRequest =
   /** locale：发起请求一方的插件界面语言，转发文案用这种语言写 */
   | { type: 'XF_GENERATE_REPOST_OPTIONS'; source: RepostSourceInput; overrideConfig?: AiConfig; locale?: Locale }
   | { type: 'XF_TEST_AI_CONNECTION'; config: AiConfig }
+  | { type: 'XF_FETCH_AI_MODELS'; config: Pick<AiConfig, 'baseUrl' | 'apiKey'> }
   | { type: 'XF_FETCH_TWEET_FULL_TEXT'; tweetId: string }
   /** 回复区 AI 打分。mode：auto 计入每日上限，manual 不计入；locale 决定理由用哪种语言写 */
   | { type: 'XF_SCORE_REPLIES'; parent: ReplyScoreParent; replies: ReplyScoreItem[]; mode: 'auto' | 'manual'; locale?: Locale }
@@ -45,6 +46,8 @@ export interface AiResponse extends Partial<AiRepostOptionsResult> {
   limitReached?: boolean
   /** XF_TEST_REPLY_SCORE_SAMPLES：接口返回的用量；服务没返回时为 null */
   usage?: { promptTokens: number; completionTokens: number } | null
+  /** XF_FETCH_AI_MODELS：服务返回的可用模型 ID 列表 */
+  models?: string[]
 }
 
 /** 只查 AI 打分缓存和标注，不调用模型。走 runtime.sendMessage，回复 { ok, scores, labels } */

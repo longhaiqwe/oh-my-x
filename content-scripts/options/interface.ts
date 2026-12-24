@@ -1,6 +1,8 @@
+import { findXWebFollowRows } from '../../shared/x-dom'
 import selectors from '../selectors'
 import addStyles, { removeStyles } from '../utilities/addStyles'
 import { updateArticleToc, destroyArticleToc } from '../features/article-toc'
+import { setArticleTopStatsEnabled } from '../features/article-top-stats'
 import { addScheduledRelativeTimes, removeScheduledPanorama } from './scheduled-time'
 import { ensureCustomTweetButton } from './navigation'
 import { setScheduledSidebarEnabled } from '../features/scheduled-sidebar'
@@ -47,10 +49,12 @@ export const changeSidebarColumn = (state: string | number | boolean) => {
     addStyles(
       'hideSidebarColumn',
       `${selectors.rightSidebar} { display: none !important; }
+      ${page} [data-app-frame] main + aside { display: none !important; }
       @media only screen and (min-width: 988px) {
         ${page} ${selectors.leftSidebar}:has(+ ${selectors.mainWrapper} ${selectors.rightSidebar}) > div {
           margin-left: 0px !important;
         }
+        ${page} [data-app-frame]:has(main + aside) { --x-sidebar-column-width: 0px; }
         ${page} ${layoutBox},
         ${page} ${layoutBox} > div,
         ${page} ${layoutBox} > div > div {
@@ -73,6 +77,10 @@ export const changeArticleToc = (state: string | number | boolean) => {
   } else {
     updateArticleToc(true)
   }
+}
+
+export const changeArticleTopStats = (state: string | number | boolean) => {
+  setArticleTopStatsEnabled(state !== 'off' && state !== 'hide')
 }
 
 export const changeScheduledPanorama = (state: string | number | boolean) => {
@@ -118,6 +126,7 @@ export const changeHighlightNonFollowers = (state: string | number | boolean) =>
     [data-testid="UserCell"]:not(:has([data-testid="userFollowIndicator"])) button[aria-label*="Following"],
     button.xf-non-follower-btn {
       border-color: rgb(244, 33, 46) !important;
+      color: rgb(244, 33, 46) !important;
       background-color: transparent !important;
     }
     [data-testid="UserCell"]:not(:has([data-testid="userFollowIndicator"])) button[data-testid*="-unfollow"] span,
@@ -139,6 +148,13 @@ export const changeHighlightNonFollowers = (state: string | number | boolean) =>
     }`
   )
 
+  for (const [row, button] of findXWebFollowRows()) {
+    const unfollows = /^(?:Unfollow|取消关注) @/i.test(button.getAttribute('aria-label') || '')
+    const followsYou = [...row.querySelectorAll('span, div, [data-label]')].some(element =>
+      !element.firstElementChild && /^(?:Follows you|关注了你|关注了您|跟隨你)$/i.test(element.textContent?.trim() || ''),
+    )
+    button.classList.toggle('xf-non-follower-btn', unfollows && !followsYou)
+  }
   const userCells = document.querySelectorAll('[data-testid="UserCell"]')
   userCells.forEach((cell) => {
     const unfollowBtn =

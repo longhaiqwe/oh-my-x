@@ -6,7 +6,7 @@ import waitForElement from '../utilities/waitForElement'
 // 这个菜单是点开后才生成的弹出层，不在左侧导航栏里，导航栏的隐藏样式管不到它。
 // 这里在每次打开「更多」菜单时，把用户在弹窗里关掉的入口在菜单里也隐藏。
 
-const MORE_BUTTON = '[data-testid="AppTabBar_More_Menu"]'
+const MORE_BUTTON = '[data-testid="AppTabBar_More_Menu"], [data-app-frame-nav] button:has([data-icon^="icon-more"])'
 const MENU = '[data-testid="Dropdown"], [role="menu"]'
 const HIDDEN_ATTR = 'data-xf-nav-hidden'
 

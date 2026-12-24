@@ -11,9 +11,12 @@ import {
 import {
   buildXArticleFilename,
   buildXArticleMarkdown,
+  detectXArticleLanguage,
   extractXArticleDocument,
   extractXArticleId,
   isEnglishXArticle,
+  resolveXArticleStudioTargetLang,
+  shouldShowXArticleStudio,
 } from '../../shared/translate/x-article'
 
 function mountSampleXArticleDOM() {
@@ -148,6 +151,25 @@ describe('x-article 提取与 Markdown 导出', () => {
     expect(bilingualMd).toContain('> 原文标题：Automate Anything with Grok Bot')
     expect(bilingualMd).toContain('*A way of thinking*')
     expect(bilingualMd).toContain('There are 2 parts to it.\n\n它包含两个部分。')
+
+    // 列表项译文已带序号时导出不重复拼接前缀
+    const listMd = buildXArticleMarkdown(
+      {
+        ...article,
+        blocks: [
+          { id: 'block-0', type: 'list-item', text: 'First item', sourceHash: 'l0', translatable: true, listPrefix: '1. ' },
+          { id: 'block-1', type: 'list-item', text: 'Second item', sourceHash: 'l1', translatable: true, listPrefix: '2. ' },
+        ],
+      },
+      {
+        translatedTitle: '列表测试',
+        blocks: { 'block-0': '第一项', 'block-1': '2. 第二项' },
+      },
+      'translation-only',
+    )
+    expect(listMd).toContain('1. 第一项')
+    expect(listMd).toContain('2. 第二项')
+    expect(listMd).not.toContain('2. 2. ')
   })
 
   it('清理文件名非法字符并生成稳定的兜底文章 ID', () => {
@@ -186,6 +208,175 @@ describe('x-article 提取与 Markdown 导出', () => {
         { id: 'b0', type: 'paragraph', text: 'La génération réelle nécessite des critères vérifiables et des étapes très précises.', sourceHash: '1', translatable: true },
       ],
     })).toBe(false)
+  })
+
+  it('识别多语言长文并按母语判定是否显示左右对照入口与翻译目标语言', () => {
+    const zhMixed = {
+      title: '一个人如何用 Claude Code 和 Codex 搭工作流',
+      blocks: [
+        { id: 'b0', type: 'paragraph' as const, text: '这篇文章记录我用 TypeScript 和 Vite 改造浏览器扩展的实际过程。', sourceHash: '1', translatable: false },
+      ],
+    }
+    const enArticle = {
+      title: 'Automate Anything with Grok Bot',
+      blocks: [
+        { id: 'b0', type: 'paragraph' as const, text: 'Automation can be surprisingly hard to get right in real workflows.', sourceHash: '1', translatable: true },
+      ],
+    }
+    const jaArticle = {
+      title: 'AI Agent を業務に組み込む設計メモ',
+      blocks: [
+        { id: 'b0', type: 'paragraph' as const, text: 'ローカル実行環境とテスト自動化を組み合わせる方法をまとめます。', sourceHash: '1', translatable: true },
+      ],
+    }
+    const koArticle = {
+      title: 'AI 에이전트 워크플로우 설계 노트',
+      blocks: [
+        { id: 'b0', type: 'paragraph' as const, text: '실제 업무 환경에서 자동화 파이프라인을 안정적으로 운영하는 방법을 정리했습니다.', sourceHash: '1', translatable: true },
+      ],
+    }
+    const esArticle = {
+      title: 'Cómo construir automatizaciones fiables con equipos pequeños',
+      blocks: [
+        { id: 'b0', type: 'paragraph' as const, text: 'Para lograr mejores resultados en cada proyecto, necesitamos pasos claros y pruebas simples.', sourceHash: '1', translatable: true },
+      ],
+    }
+    const frArticle = {
+      title: "Créer une automatisation fiable pour les équipes produit",
+      blocks: [
+        { id: 'b0', type: 'paragraph' as const, text: "La génération réelle nécessite des critères vérifiables et c'est une approche très précise.", sourceHash: '1', translatable: true },
+      ],
+    }
+    const deArticle = {
+      title: 'Wie wir verlässliche Automatisierung für kleine Teams bauen',
+      blocks: [
+        { id: 'b0', type: 'paragraph' as const, text: 'In diesem Beitrag erkläre ich, wie man Workflows einfach testen und verbessern kann.', sourceHash: '1', translatable: true },
+      ],
+    }
+    const ruArticle = {
+      title: 'Как построить надёжную автоматизацию рабочих процессов',
+      blocks: [
+        { id: 'b0', type: 'paragraph' as const, text: 'В этой статье я расскажу, как мы тестируем и улучшаем локальные инструменты.', sourceHash: '1', translatable: true },
+      ],
+    }
+    const ptArticle = {
+      title: 'Como criar automações confiáveis para equipes pequenas',
+      blocks: [
+        { id: 'b0', type: 'paragraph' as const, text: 'Não é fácil construir fluxos de trabalho confiáveis, mas você pode começar com passos simples.', sourceHash: '1', translatable: true },
+      ],
+    }
+    const thArticle = {
+      title: 'วิธีสร้างระบบอัตโนมัติที่เชื่อถือได้สำหรับทีมเล็ก',
+      blocks: [
+        { id: 'b0', type: 'paragraph' as const, text: 'บทความนี้สรุปขั้นตอนการออกแบบและทดสอบเวิร์กโฟลว์ในงานจริงอย่างเป็นระบบ', sourceHash: '1', translatable: true },
+      ],
+    }
+    const codeOnlyArticle = {
+      title: '',
+      blocks: [
+        { id: 'b0', type: 'code' as const, text: 'const x = 1;', sourceHash: '1', translatable: false },
+      ],
+    }
+    const imageOnlyArticle = {
+      title: '',
+      blocks: [
+        { id: 'b0', type: 'image' as const, text: '', sourceHash: '1', translatable: false, imageUrl: 'https://pbs.twimg.com/media/1.png' },
+      ],
+    }
+
+    expect(detectXArticleLanguage(zhMixed)).toBe('zh')
+    expect(detectXArticleLanguage(enArticle)).toBe('en')
+    expect(detectXArticleLanguage(jaArticle)).toBe('ja')
+    expect(detectXArticleLanguage(koArticle)).toBe('ko')
+    expect(detectXArticleLanguage(esArticle)).toBe('es')
+    expect(detectXArticleLanguage(frArticle)).toBe('fr')
+    expect(detectXArticleLanguage(deArticle)).toBe('de')
+    expect(detectXArticleLanguage(ruArticle)).toBe('ru')
+    expect(detectXArticleLanguage(ptArticle)).toBe('pt')
+    expect(detectXArticleLanguage(thArticle)).toBe('th')
+    expect(detectXArticleLanguage(codeOnlyArticle)).toBeNull()
+    expect(detectXArticleLanguage(imageOnlyArticle)).toBeNull()
+
+    // 母语中文：中文隐藏，其它语种均显示，空/纯代码/纯图隐藏
+    expect(shouldShowXArticleStudio(zhMixed, 'zh-CN')).toBe(false)
+    for (const art of [enArticle, jaArticle, koArticle, esArticle, frArticle, deArticle, ruArticle, ptArticle, thArticle]) {
+      expect(shouldShowXArticleStudio(art, 'zh-CN')).toBe(true)
+    }
+    expect(shouldShowXArticleStudio(codeOnlyArticle, 'zh-CN')).toBe(false)
+    expect(shouldShowXArticleStudio(imageOnlyArticle, 'zh-CN')).toBe(false)
+
+    // 目标语言回退：母语设为 en、目标语言为 zh-CN 时，中文长文译为 en；日文长文仍译为 zh-CN
+    expect(resolveXArticleStudioTargetLang(zhMixed, { nativeLang: 'en', targetLang: 'zh-CN' })).toBe('en')
+    expect(resolveXArticleStudioTargetLang(jaArticle, { nativeLang: 'en', targetLang: 'zh-CN' })).toBe('zh-CN')
+    expect(resolveXArticleStudioTargetLang(enArticle, { nativeLang: 'zh-CN', targetLang: 'ja' })).toBe('ja')
+  })
+
+  it('准确适配新版 x-web 长文 DOM，跳过 style、byline、顶部统计条、底部订阅卡和内嵌推文', () => {
+    document.body.innerHTML = `
+      <div data-app-frame>
+        <main>
+          <article class="flex flex-col gap-1">
+            <div>
+              <a href="/0xAMargheriti">Antonio Margheriti</a>
+              <button type="button">显示翻译</button>
+              <a data-article-part="cover" href="/0xAMargheriti/status/2135676651614667105/photo/1">
+                <img src="https://pbs.twimg.com/media/cover-xweb.png" width="1200" height="480" />
+              </a>
+              <h1 data-article-part="title">How I Used AI to Help My Kid Get Better Grades</h1>
+              <div data-article-part="byline">5 分钟阅读</div>
+              <div class="xf-article-top-stats">13 29 231 589 2.6万</div>
+              <div data-article-part="body">
+                <style>.x-article-body { color: inherit; }</style>
+                <div class="x-article-body">
+                  <div>
+                    <ol>
+                      <li>I set up an AI tutor for my son.</li>
+                      <li>I gave him two short tests at home.</li>
+                    </ol>
+                    <hr />
+                    <h3>1. How I set up a private tutor</h3>
+                    <p>You can get started with one monthly plan and a desktop app.</p>
+                    <blockquote>Help me set up a place to keep my child's schoolwork.</blockquote>
+                    <figure>
+                      <img src="https://pbs.twimg.com/media/inline-xweb.png" width="800" height="400" />
+                    </figure>
+                    <div role="article" data-href="/other/status/1000000000000000001">
+                      <p>Embedded tweet noise that must be ignored.</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <section>加入 1,500 位关注者</section>
+              <div>17:59 · 2026年12月23日 · 2.9万 浏览</div>
+            </div>
+          </article>
+        </main>
+      </div>
+    `
+
+    const doc = extractXArticleDocument(
+      document,
+      'zh-CN',
+      'https://x.com/0xAMargheriti/status/2135676651614667105',
+    )
+    expect(doc).not.toBeNull()
+    expect(doc!.authorName).toBe('Antonio Margheriti')
+    expect(doc!.authorHandle).toBe('@0xAMargheriti')
+    expect(doc!.coverImageUrl).toBe('https://pbs.twimg.com/media/cover-xweb.png')
+    expect(detectXArticleLanguage(doc!)).toBe('en')
+    expect(doc!.blocks.map((b) => b.type)).toEqual([
+      'list-item',
+      'list-item',
+      'h3',
+      'paragraph',
+      'quote',
+      'image',
+    ])
+    const allText = doc!.blocks.map((b) => b.text).join('\n')
+    expect(allText).not.toContain('x-article-body')
+    expect(allText).not.toContain('5 分钟阅读')
+    expect(allText).not.toContain('1,500 位关注者')
+    expect(allText).not.toContain('Embedded tweet noise')
   })
 })
 
@@ -377,7 +568,7 @@ describe('XArticleManager 与 XArticleStudioOverlay', () => {
     expect(document.getElementById('dualfeed-x-article-studio-overlay')).toBeNull()
   })
 
-  it('非英文 X 长文不显示左右对照入口，切换至中文长文后自动移除已有入口', async () => {
+  it('默认母语跟随目标语言：中文长文隐藏，非中文长文显示入口，切换母语热重载立即生效', async () => {
     vi.spyOn(TranslateExtensionClient, 'getArticleDraft').mockResolvedValue(null)
     document.body.innerHTML = `
       <article>
@@ -394,12 +585,34 @@ describe('XArticleManager 与 XArticleStudioOverlay', () => {
     await manager.start()
     expect(document.querySelector('.dualfeed-article-entry')).toBeNull()
 
+    // 切到日文长文（非母语中文）应显示入口
+    document.body.innerHTML = `
+      <article>
+        <div data-testid="twitterArticleReadView">
+          <div data-testid="twitter-article-title">AI Agent を業務に組み込む設計メモ</div>
+          <div data-testid="longformRichTextComponent">
+            <div data-block="true">ローカル実行環境とテスト自動化を組み合わせる方法をまとめます。</div>
+          </div>
+        </div>
+      </article>
+    `
+    manager.scanForArticle()
+    expect(document.querySelector('.dualfeed-article-entry-btn')?.textContent).toBe('左右对照')
+
     // 切到英文长文后出现轻量入口
     mountSampleXArticleDOM()
     manager.scanForArticle()
     expect(document.querySelector('.dualfeed-article-entry-btn')?.textContent).toBe('左右对照')
 
-    // 再切回中文长文后入口被移除
+    // 热切换母语为英语：英文长文入口自动移除
+    await manager.reloadConfig({
+      ...toPublicTranslateConfig(DEFAULT_TRANSLATE_CONFIG),
+      nativeLang: 'en',
+      targetLang: 'zh-CN',
+    })
+    expect(document.querySelector('.dualfeed-article-entry')).toBeNull()
+
+    // 切回中文长文（非母语英语）：显示入口，打开时自动回退译为母语 en
     document.body.innerHTML = `
       <article>
         <div data-testid="twitterArticleReadView">
@@ -410,8 +623,76 @@ describe('XArticleManager 与 XArticleStudioOverlay', () => {
         </div>
       </article>
     `
+    const translateSpy = vi.spyOn(TranslateExtensionClient, 'translateBatchText').mockResolvedValue({
+      translations: ['Pure Chinese Review Notes', 'Today I organized all APIs and tests without remaining issues.'],
+    })
+    vi.spyOn(TranslateExtensionClient, 'saveArticleDraft').mockResolvedValue(undefined)
+
     manager.scanForArticle()
-    expect(document.querySelector('.dualfeed-article-entry')).toBeNull()
+    expect(document.querySelector('.dualfeed-article-entry-btn')?.textContent).toBe('左右对照')
+
+    manager.openStudio()
+    await flushMicrotasks()
+    expect(translateSpy).toHaveBeenCalledWith(
+      expect.any(Array),
+      false,
+      { targetLang: 'en' },
+    )
+  })
+
+  it('母语与目标语言不同时透传目标语言，草稿仅在 targetLang 匹配或旧版缺失时恢复', async () => {
+    mountSampleXArticleDOM()
+    const baseConfig = {
+      ...toPublicTranslateConfig(DEFAULT_TRANSLATE_CONFIG),
+      nativeLang: 'zh-CN',
+      targetLang: 'ja',
+    }
+    vi.spyOn(TranslateExtensionClient, 'getPublicConfig').mockResolvedValue(baseConfig)
+    vi.spyOn(TranslateExtensionClient, 'saveArticleDraft').mockResolvedValue(undefined)
+
+    const mismatchDraft: XArticleDraftRecord = {
+      version: 1,
+      articleId: 'status_2123159537016533493',
+      url: 'https://x.com/poteto/status/2123159537016533493',
+      title: 'Automate Anything with Grok Bot',
+      translatedTitle: '旧中文译文标题',
+      targetLang: 'zh-CN',
+      authorName: 'lauren',
+      authorHandle: '@poteto',
+      updatedAt: 1700000000000,
+      translations: {},
+    }
+    const getDraftSpy = vi.spyOn(TranslateExtensionClient, 'getArticleDraft').mockResolvedValue(mismatchDraft)
+    const translateSpy = vi.spyOn(TranslateExtensionClient, 'translateBatchText').mockResolvedValue({
+      translations: ['Grok Bot ですべてを自動化', '自動化を正しく行うのは驚くほど難しい。', '考え方', '目標とプロセスの2つです。'],
+    })
+
+    manager = new XArticleManager()
+    await manager.start(baseConfig)
+    await flushMicrotasks()
+    expect(document.querySelector('.dualfeed-article-entry-btn')?.textContent).toBe('左右对照')
+
+    manager.openStudio()
+    await flushMicrotasks()
+    expect(translateSpy).toHaveBeenCalledWith(
+      expect.any(Array),
+      false,
+      { targetLang: 'ja' },
+    )
+    const overlay = document.getElementById('dualfeed-x-article-studio-overlay')!
+    expect(overlay.querySelectorAll<HTMLTextAreaElement>('.df-editor-textarea')[0].value).toBe('Grok Bot ですべてを自動化')
+
+    // 旧版无 targetLang 草稿应兼容恢复
+    getDraftSpy.mockResolvedValue({
+      ...mismatchDraft,
+      targetLang: undefined,
+      translatedTitle: '兼容历史草稿标题',
+    })
+    translateSpy.mockClear()
+    manager.openStudio()
+    await flushMicrotasks()
+    const reopened = document.getElementById('dualfeed-x-article-studio-overlay')!
+    expect(reopened.querySelectorAll<HTMLTextAreaElement>('.df-editor-textarea')[0].value).toBe('兼容历史草稿标题')
   })
 
   it('后台消息处理器正确路由 GET_ARTICLE_DRAFT 与 SAVE_ARTICLE_DRAFT', async () => {
@@ -462,5 +743,152 @@ describe('XArticleManager 与 XArticleStudioOverlay', () => {
       { type: TRANSLATE_MSG.GET_ARTICLE_DRAFT, payload: { articleId: draft.articleId } },
       deps,
     )).toEqual({ ok: true, data: draft })
+  })
+
+  it('在持续 DOM 变更下替换长文 article 仍能重新挂载入口（无防抖饥饿）', async () => {
+    vi.useFakeTimers()
+    mountSampleXArticleDOM()
+    vi.spyOn(TranslateExtensionClient, 'getArticleDraft').mockResolvedValue(null)
+
+    manager = new XArticleManager()
+    await manager.start()
+    expect(document.querySelector('.dualfeed-article-entry')).not.toBeNull()
+
+    // 模拟 React 水合重建替换整个 article
+    const noise = document.createElement('div')
+    document.body.appendChild(noise)
+    const oldArticle = document.querySelector('article')!
+    oldArticle.remove()
+    expect(document.querySelector('.dualfeed-article-entry')).toBeNull()
+
+    // 插入新 article，同时每 50ms 持续触发无关 DOM 变更
+    mountSampleXArticleDOM()
+    for (let i = 0; i < 6; i += 1) {
+      noise.textContent = `tick-${i}`
+      await Promise.resolve()
+      await vi.advanceTimersByTimeAsync(50)
+    }
+
+    expect(document.querySelector('.dualfeed-article-entry')).not.toBeNull()
+    vi.useRealTimers()
+  })
+
+  it('工作台浮层被外部意外移除时自动重挂并继续完成翻译，手动关闭后不再重挂', async () => {
+    mountSampleXArticleDOM()
+    vi.spyOn(TranslateExtensionClient, 'getArticleDraft').mockResolvedValue(null)
+    vi.spyOn(TranslateExtensionClient, 'saveArticleDraft').mockResolvedValue(undefined)
+
+    let resolveBatch!: (value: { translations: string[] }) => void
+    vi.spyOn(TranslateExtensionClient, 'translateBatchText').mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveBatch = resolve
+      }),
+    )
+
+    manager = new XArticleManager()
+    await manager.start()
+    manager.openStudio()
+    await flushMicrotasks()
+
+    const overlay = document.getElementById('dualfeed-x-article-studio-overlay')!
+    expect(overlay).not.toBeNull()
+
+    // 模拟 React 水合将浮层从 document.body 移除
+    overlay.remove()
+    await flushMicrotasks()
+
+    const remounted = document.getElementById('dualfeed-x-article-studio-overlay')
+    expect(remounted).toBe(overlay)
+
+    // 异步翻译完成仍应写入已重挂的浮层
+    resolveBatch({
+      translations: ['译文标题', '第一段译文', '小标题译文', '第二段译文'],
+    })
+    await flushMicrotasks()
+    expect(remounted!.querySelectorAll<HTMLTextAreaElement>('.df-editor-textarea')[0].value).toBe('译文标题')
+
+    // 用户点击关闭后不再重挂
+    remounted!.querySelector<HTMLButtonElement>('[aria-label="关闭对照视图"]')!.click()
+    await flushMicrotasks()
+    expect(document.getElementById('dualfeed-x-article-studio-overlay')).toBeNull()
+  })
+
+  it('右侧译文栏保留列表序号，忽略未译草稿并拦截未译原文展示行内重试', async () => {
+    document.body.innerHTML = `
+      <article>
+        <div data-testid="twitterArticleReadView">
+          <div data-testid="twitter-article-title">Automate Anything</div>
+          <div data-testid="longformRichTextComponent">
+            <ol>
+              <li>First English step.</li>
+              <li>Second English step.</li>
+            </ol>
+            <ul>
+              <li>Bullet item one.</li>
+            </ul>
+            <p>Prompt:</p>
+          </div>
+        </div>
+      </article>
+    `
+    const parsed = extractXArticleDocument(document, 'zh-CN', window.location.href)!
+    const pollutedDraft: XArticleDraftRecord = {
+      version: 1,
+      articleId: parsed.articleId,
+      url: parsed.url,
+      title: parsed.title,
+      translatedTitle: '自动化一切',
+      targetLang: 'zh-CN',
+      authorName: '',
+      authorHandle: '',
+      updatedAt: 1700000000000,
+      translations: {
+        // 未手动修改且仍为英文原文的脏草稿，应自动丢弃并重译
+        'block-0': { sourceHash: parsed.blocks[0].sourceHash, text: 'First English step.', edited: false },
+      },
+    }
+    vi.spyOn(TranslateExtensionClient, 'getArticleDraft').mockResolvedValue(pollutedDraft)
+    const saveSpy = vi.spyOn(TranslateExtensionClient, 'saveArticleDraft').mockResolvedValue(undefined)
+    vi.spyOn(TranslateExtensionClient, 'translateBatchText').mockResolvedValueOnce({
+      translations: [
+        '第一步中文译文。',
+        '第二步中文译文。',
+        '无序列表中文项。',
+        'Prompt:', // 未成功翻译，应展示错误重试框而非标成完成
+      ],
+    })
+
+    manager = new XArticleManager()
+    await manager.start()
+    manager.openStudio()
+    await flushMicrotasks()
+
+    const overlay = document.getElementById('dualfeed-x-article-studio-overlay')!
+    const prefixes = Array.from(overlay.querySelectorAll('.df-list-prefix')).map((el) => el.textContent)
+    expect(prefixes).toEqual(['1.', '2.', '-'])
+
+    const textareas = overlay.querySelectorAll<HTMLTextAreaElement>('.df-editor-textarea')
+    expect(textareas[1].value).toBe('第一步中文译文。')
+    expect(overlay.querySelectorAll('.df-error-box').length).toBe(1)
+    expect(overlay.textContent).toContain('模型未返回有效译文')
+    expect(overlay.querySelector('.df-studio-status')?.textContent).toContain('1 段失败')
+
+    // 重译单条列表项后，序号应依然保留
+    vi.spyOn(TranslateExtensionClient, 'translateBatchText').mockResolvedValueOnce({
+      translations: ['重译后的第一步。'],
+    })
+    const targetBlock0 = overlay.querySelector<HTMLElement>('.df-target-block[data-block-key="block-0"]')!
+    const retranslateBtn = Array.from(targetBlock0.querySelectorAll<HTMLButtonElement>('.df-mini-btn'))
+      .find((b) => b.textContent === '重译')!
+    retranslateBtn.click()
+    await flushMicrotasks()
+    expect(targetBlock0.querySelector('.df-list-prefix')?.textContent).toBe('1.')
+    expect(targetBlock0.querySelector<HTMLTextAreaElement>('.df-editor-textarea')?.value).toBe('重译后的第一步。')
+
+    // 关闭时立即保存的草稿不应包含失败的 Prompt: 块
+    overlay.querySelector<HTMLButtonElement>('[aria-label="关闭对照视图"]')!.click()
+    await flushMicrotasks()
+    const lastSaved = saveSpy.mock.calls.at(-1)?.[0]
+    expect(lastSaved?.translations['block-3']).toBeUndefined()
   })
 })

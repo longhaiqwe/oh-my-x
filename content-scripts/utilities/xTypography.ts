@@ -1,6 +1,8 @@
 // X 的字体通常设在文字节点上，body 上的字体不能代表原生界面的字体。
 const FALLBACK_FONT = 'TwitterChirp, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif'
 const NATIVE_TEXT_SELECTORS = [
+  '[data-app-frame-nav] [data-label]',
+  '[data-app-frame] [role="article"] [id$="-text"]',
   '[data-testid="AppTabBar_Home_Link"] span',
   '[data-testid="UserName"] span',
   '[data-testid="User-Name"] span',

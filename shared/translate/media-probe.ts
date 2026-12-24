@@ -16,6 +16,44 @@ const HLS_URL_PATTERN = new RegExp(
   'giu',
 )
 const MEDIA_FILE_PATTERN = /\.(?:mp4|m4a|mp3|wav|webm|ogg|flac|aac)(?:$|\?)/iu
+const VIDEO_MEDIA_ID_PATTERN = /(?:amplify_video|ext_tw_video)(?:_thumb)?\/(\d+)\//iu
+
+export function isVideoOnlyHlsUrl(url: string): boolean {
+  return /\/pl\/avc1\//i.test(url)
+}
+
+export function isSubtitleHlsUrl(url: string): boolean {
+  return /\/pl\/s\d+\//i.test(url)
+}
+
+function isUsableHlsManifestUrl(url: string): boolean {
+  return !isVideoOnlyHlsUrl(url) && !isSubtitleHlsUrl(url)
+}
+
+export function extractVideoMediaId(video?: HTMLVideoElement | null): string | null {
+  if (!video) return null
+
+  const sources: Array<string | null | undefined> = [
+    video.getAttribute('data-xf-hls-url'),
+    video.poster,
+    video.getAttribute('poster'),
+  ]
+
+  const container = video.closest('[role="group"], [role="article"], article')
+    || video.parentElement?.parentElement
+  if (container) {
+    container.querySelectorAll<HTMLImageElement>('img[src]').forEach((img) => {
+      sources.push(img.getAttribute('src') || img.src)
+    })
+  }
+
+  for (const source of sources) {
+    if (!source) continue
+    const match = source.match(VIDEO_MEDIA_ID_PATTERN)
+    if (match?.[1]) return match[1]
+  }
+  return null
+}
 
 function safeUrl(value: string): URL | null {
   try {
@@ -26,10 +64,13 @@ function safeUrl(value: string): URL | null {
 }
 
 function rankManifestUrl(url: string): number {
+  if (!isUsableHlsManifestUrl(url)) return 99
   const lower = url.toLowerCase()
   if (/(?:master|manifest)\.m3u8/u.test(lower)) return 0
-  if (/playlist\.m3u8/u.test(lower)) return 1
-  return 2
+  if (/\/pl\//u.test(lower) && !/\/pl\/mp4a\//u.test(lower)) return 1
+  if (/playlist\.m3u8/u.test(lower)) return 2
+  if (/\/pl\/mp4a\//u.test(lower)) return 3
+  return 4
 }
 
 export function findHlsUrlsInText(text: string): string[] {
@@ -37,20 +78,22 @@ export function findHlsUrlsInText(text: string): string[] {
   return Array.from(new Set(matches.map((url) => url.replace(/\\u0026/gu, '&'))))
 }
 
-export function findManifestUrlInText(text: string): string | null {
-  const urls = findHlsUrlsInText(text)
-  if (urls.length === 0) return null
-  return [...urls].sort((left, right) => (
+function pickBestManifestUrl(urls: string[]): string | null {
+  const manifests = urls.filter((url) => url.split(/[?#]/u)[0].endsWith('.m3u8'))
+  if (manifests.length === 0) return null
+  const usable = manifests.filter(isUsableHlsManifestUrl)
+  const pool = usable.length > 0 ? usable : manifests
+  return [...pool].sort((left, right) => (
     rankManifestUrl(left) - rankManifestUrl(right)
   ))[0]
 }
 
+export function findManifestUrlInText(text: string): string | null {
+  return pickBestManifestUrl(findHlsUrlsInText(text))
+}
+
 export function findManifestUrlInResourceUrls(urls: string[]): string | null {
-  const manifests = urls.filter((url) => url.split(/[?#]/u)[0].endsWith('.m3u8'))
-  if (manifests.length === 0) return null
-  return [...manifests].sort((left, right) => (
-    rankManifestUrl(left) - rankManifestUrl(right)
-  ))[0]
+  return pickBestManifestUrl(urls)
 }
 
 /** 直接挂在 video 元素上的普通媒体文件（非 blob:） */
@@ -118,6 +161,7 @@ export function resetObservedManifestsForTest(): void {
 }
 
 export interface ManifestProbeContext {
+  video?: HTMLVideoElement
   pageUrl: string
   pageHtml: string
   fetcher?: typeof fetch
@@ -126,6 +170,37 @@ export interface ManifestProbeContext {
 export async function probeMediaManifest(
   context: ManifestProbeContext,
 ): Promise<MediaManifestSource | null> {
+  const directHls = context.video?.getAttribute('data-xf-hls-url')
+  if (directHls) {
+    const parsed = safeUrl(directHls)
+    if (
+      parsed
+      && /^https?:$/u.test(parsed.protocol)
+      && parsed.pathname.endsWith('.m3u8')
+      && isUsableHlsManifestUrl(directHls)
+    ) {
+      return { url: directHls, kind: 'hls', origin: 'site-adapter' }
+    }
+  }
+
+  const mediaId = extractVideoMediaId(context.video)
+  if (mediaId) {
+    const idSegment = `/${mediaId}/`
+    const htmlMatches = findHlsUrlsInText(context.pageHtml)
+      .filter((url) => url.includes(idSegment) && isUsableHlsManifestUrl(url))
+    const networkMatches = observedManifests()
+      .filter((url) => url.includes(idSegment) && isUsableHlsManifestUrl(url))
+
+    const candidates: MediaManifestSource[] = [
+      ...htmlMatches.map((url) => ({ url, kind: 'hls' as const, origin: 'site-adapter' as const })),
+      ...networkMatches.map((url) => ({ url, kind: 'hls' as const, origin: 'network' as const })),
+    ]
+    if (candidates.length === 0) return null
+    return candidates.sort((left, right) => (
+      rankManifestUrl(left.url) - rankManifestUrl(right.url)
+    ))[0]
+  }
+
   const fromHtml = findManifestUrlInText(context.pageHtml)
   if (fromHtml) return { url: fromHtml, kind: 'hls', origin: 'site-adapter' }
 

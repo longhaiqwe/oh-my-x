@@ -1,3 +1,4 @@
+import { closestTweet, findTweets, getTweetAction } from '../../shared/x-dom'
 import selectors from '../selectors'
 import addStyles, { removeStyles, stylesExist } from '../utilities/addStyles'
 import waitForElement from '../utilities/waitForElement'
@@ -40,10 +41,36 @@ export const changeTimelineWidth = (
   // 隐藏右侧栏只是 display:none，元素还在，规则照样生效
   const layoutBox = `${selectors.mainWrapper} > div:has(${selectors.rightSidebar})`
   const column = `${selectors.mainColumn}:has(+ ${selectors.rightSidebar})`
+  const webFrame = `${page} [data-app-frame]:has(main + aside)`
+  const webRow = `:is(${webFrame}, ${webFrame} div):has(> main + aside)`
+  const webMain = `${webRow} > main`
+  const webContent = width > 600
+    ? `${webMain}, ${webMain} [class*="x-timeline-max-width"] {
+        /* The feed has a separate cap inside the main grid track. */
+        --x-timeline-max-width: 100% !important;
+        width: 100% !important;
+        max-width: 100% !important;
+      }`
+    : ''
+  const webLayout = width > 600 || isSidebarHidden
+    ? `@media (min-width: 1024px) {
+      /* Resolve the two tracks together. Grow the native 1280px frame by the
+         requested extra reading width, and let the main track shrink first. */
+      ${webFrame} { max-width: ${1280 + Math.max(0, width - 600)}px !important; }
+      ${webRow} {
+        min-width: 0;
+        grid-template-columns: minmax(0, var(--x-main-column-width))${isSidebarHidden ? '' : ' minmax(350px, 1fr)'} !important;
+      }
+      ${webMain} { min-width: 0; }
+      ${isSidebarHidden ? '' : `${webRow} > aside { max-width: 424px; }`}
+    }`
+    : ''
 
   addStyles(
     'timelineWidth',
     `@media only screen and (min-width: 988px) {
+      ${page} [data-app-frame]:has(main):has(aside) { --x-main-column-width: ${width}px !important; }
+      ${webContent}
       ${page} ${column} {
         width: ${width}px !important;
         max-width: ${width}px !important;
@@ -88,7 +115,8 @@ export const changeTimelineWidth = (
         max-width: ${width}px !important;
         width: 100% !important;
       }
-    }`
+    }
+    ${webLayout}`
   )
 }
 
@@ -108,13 +136,13 @@ if (typeof document !== 'undefined' && !(document as any).__xfShareCaptureAttach
       if (!btn) return
       const ariaLabel = btn.getAttribute('aria-label') || ''
       const testId = btn.getAttribute('data-testid') || ''
-      const isShare = testId === 'sharePost' || /share|分享/i.test(ariaLabel)
+      const isShare = btn.getAttribute('data-engagement-action') === 'share' || testId === 'sharePost' || /share|分享/i.test(ariaLabel)
       if (isShare) {
-        const tweet = btn.closest<HTMLElement>('article[data-testid="tweet"]')
+        const tweet = closestTweet(btn)
         if (tweet) {
           lastActiveTweetContext = extractTweetInfoFromDom(tweet)
         } else if (window.location.pathname.includes('/status/')) {
-          const mainTweet = document.querySelector<HTMLElement>('article[data-testid="tweet"]')
+          const mainTweet = findTweets()[0]
           if (mainTweet) {
             lastActiveTweetContext = extractTweetInfoFromDom(mainTweet)
           }
@@ -131,6 +159,8 @@ function findShareButton(tweet: HTMLElement): HTMLElement | null {
     'button[data-testid="sharePost"], button[aria-label*="Share"], button[aria-label*="分享"]',
   )
   if (directBtn) return directBtn
+  const semantic = getTweetAction(tweet, 'share')
+  if (semantic) return semantic
 
   // 2. 从操作按钮组中查找最后一个按钮
   const group = tweet.querySelector('div[role="group"]')
@@ -162,7 +192,7 @@ export function setMediaDownloadEnabled(enabled: boolean) {
 
 export const addMediaDownloadButtons = () => {
   if (!mediaDownloadEnabled) return
-  const tweets = document.querySelectorAll<HTMLElement>('article[data-testid="tweet"]')
+  const tweets = findTweets()
 
   tweets.forEach((tweet) => {
     const shareBtn = findShareButton(tweet)
@@ -178,7 +208,7 @@ export const addMediaDownloadButtons = () => {
 
         // 等待下拉菜单 Dropdown 渲染
         setTimeout(() => {
-          void waitForElement("div[data-testid='Dropdown']", 3000).then((dropdown) => {
+          void waitForElement("div[data-testid='Dropdown'], [role='menu']", 3000).then((dropdown) => {
             if (!dropdown) return
             injectMediaDownloadOptions(dropdown, lastActiveTweetContext)
             // X 自带的「下载视频」可能晚一点才渲染出来，稍后再查一次
@@ -195,7 +225,7 @@ function injectMediaDownloadOptions(dropdown: Element, info: DomTweetInfo | null
   if (!mediaDownloadEnabled) return
   // 如果当前上下文缺失，尝试从页面主推文兜底
   if (!info && window.location.pathname.includes('/status/')) {
-    const mainTweet = document.querySelector<HTMLElement>('article[data-testid="tweet"]')
+    const mainTweet = findTweets()[0]
     if (mainTweet) info = extractTweetInfoFromDom(mainTweet)
   }
   if (!info) return
@@ -206,7 +236,7 @@ function injectMediaDownloadOptions(dropdown: Element, info: DomTweetInfo | null
   // 防御性去重
   if (dropdown.querySelector('.xf-media-download-option')) return
 
-  const options = dropdown.querySelectorAll("div[role='menuitem']")
+  const options = dropdown.querySelectorAll("[role='menuitem']")
   if (!options.length) return
   const template = options[options.length - 1]
 

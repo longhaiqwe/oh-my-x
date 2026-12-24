@@ -109,6 +109,41 @@ describe('findScheduledSidebarSlot', () => {
       </div></div>`
     expect(findScheduledSidebarSlot(document.querySelector('[data-testid="sidebarColumn"]')!)).toBeNull()
   })
+
+  it('x-web 真实结构中放在 sticky 搜索栏外框之后，而不是 form 内部', () => {
+    document.body.innerHTML = `
+      <div data-app-frame>
+        <aside>
+          <div class="h-full w-full">
+            <div></div>
+            <div class="aside-stack flex flex-col gap-4">
+              <div class="aside-search-sticky sticky top-0 z-10">
+                <div class="search-pill"><form role="search"></form></div>
+              </div>
+              <section class="aside-card">Trends</section>
+            </div>
+          </div>
+        </aside>
+      </div>`
+    const slot = findScheduledSidebarSlot(document.querySelector('aside')!)
+    expect(slot).toEqual({ after: document.querySelector('.aside-search-sticky') })
+  })
+
+  it('x-web 右侧栏正文尚未挂载且搜索框被粘性容器包裹时返回 null，避免插入粘性区', () => {
+    document.body.innerHTML = `
+      <div data-app-frame>
+        <aside>
+          <div class="h-full w-full">
+            <div class="aside-stack">
+              <div class="aside-search-sticky sticky top-0 z-10">
+                <div class="search-pill"><form role="search"></form></div>
+              </div>
+            </div>
+          </div>
+        </aside>
+      </div>`
+    expect(findScheduledSidebarSlot(document.querySelector('aside')!)).toBeNull()
+  })
 })
 
 describe('右侧栏排期面板', () => {

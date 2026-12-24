@@ -1,3 +1,4 @@
+import { extractQueryIdFromScript } from '../shared/profile-activity-fetcher'
 import { registerAudienceBackground } from '../shared/audience-background'
 import { normalizeRepostPresets, parseRepostStyles } from '../shared/ai-repost-presets'
 import { createNotificationStateWriter, NOTIFICATION_STATE_MESSAGE } from '../shared/notification-cards'
@@ -87,8 +88,10 @@ import {
 import {
   buildRepostMessages,
   extractTweetFullTextFromGraphql,
+  parseAiModelList,
   parseAiRepostResponse,
   resolveChatCompletionsUrl,
+  resolveModelsUrl,
   type AiRepostOptionsResult,
   type RepostSourceInput,
 } from '../shared/ai-repost'
@@ -116,6 +119,7 @@ import {
   isTranslateBackgroundMessage,
 } from '../shared/translate/message-handler'
 import { requestTweetTranscription } from '../shared/translate/transcription-api'
+import { isLocalAiHost } from '../shared/translate/types'
 import type { Browser } from 'wxt/browser'
 
 const X_API_BASE = 'https://x.com/i/api'
@@ -202,21 +206,19 @@ async function resolveTweetResultQueryId(signal?: AbortSignal): Promise<string> 
     const htmlRes = await fetch('https://x.com/home', { credentials: 'include', signal })
     if (htmlRes.ok) {
       const html = await htmlRes.text()
-      const mainMatch = html.match(
-        /https:\/\/abs\.twimg\.com\/responsive-web\/client-web\/main\.[a-z0-9a]+\.js/,
-      )
-      if (mainMatch?.[0]) {
-        const jsRes = await fetch(mainMatch[0], { signal })
-        if (jsRes.ok) {
-          const jsText = await jsRes.text()
-          const qMatch = jsText.match(
-            /queryId:"([^"]+)",operationName:"TweetResultByRestId"/,
-          )
-          if (qMatch?.[1]) {
-            cachedTweetQueryId = qMatch[1]
-            return cachedTweetQueryId
-          }
+      const assets = [...new Set(html.match(/https:\/\/abs\.twimg\.com\/(?:responsive-web\/client-web\/main\.|x-web\/)[a-zA-Z0-9_./-]+\.js/g) || [])].slice(0, 30)
+      for (let i = 0; i < assets.length; i += 5) {
+        const results = await Promise.allSettled(assets.slice(i, i + 5).map(async asset => {
+          const response = await fetch(asset, { credentials: 'omit', signal })
+          if (!response.ok) return null
+          return extractQueryIdFromScript(await response.text(), 'TweetResultByRestId')
+        }))
+        const match = results.find(result => result.status === 'fulfilled' && result.value)
+        if (match?.status === 'fulfilled' && match.value) {
+          cachedTweetQueryId = match.value
+          return cachedTweetQueryId
         }
+        signal?.throwIfAborted()
       }
     }
   } catch {
@@ -388,7 +390,7 @@ async function postChatCompletion(
 
   if (!res.ok) {
     const errDetail =
-      json?.error?.message || json?.message || rawText.slice(0, 200) || `HTTP ${res.status}`
+      json?.error?.message || json?.[0]?.error?.message || json?.message || rawText.slice(0, 200) || `HTTP ${res.status}`
     throw new AppError('error.aiHttp', { status: res.status, detail: errDetail })
   }
 
@@ -444,7 +446,7 @@ const TWEET_ID_RE = /^\d{1,25}$/
 const DEFAULT_REPLY_SCORE_DAILY_LIMIT = Number(defaultPreferences[KeySpamAiDailyLimit]) || 300
 
 // 已知支持 response_format: json_object 的服务；其他 OpenAI 兼容服务可能不认这个参数，不带
-const JSON_MODE_HOSTS = new Set(['api.openai.com', 'api.deepseek.com', 'api.x.ai'])
+const JSON_MODE_HOSTS = new Set(['api.openai.com', 'api.deepseek.com', 'api.x.ai', 'generativelanguage.googleapis.com'])
 
 function supportsJsonMode(endpoint: string): boolean {
   try { return JSON_MODE_HOSTS.has(new URL(endpoint).hostname) } catch { return false }
@@ -679,11 +681,53 @@ async function testAiConnection(config: {
 
   if (!res.ok) {
     const errDetail =
-      json?.error?.message || json?.message || rawText.slice(0, 200) || `HTTP ${res.status}`
+      json?.error?.message || json?.[0]?.error?.message || json?.message || rawText.slice(0, 200) || `HTTP ${res.status}`
     throw new AppError('error.aiConnectHttp', { status: res.status, detail: errDetail })
   }
 
   return { ok: true, model: json?.model || model }
+}
+
+async function fetchAiModels(config: {
+  baseUrl?: string
+  apiKey?: string
+}, signal: AbortSignal): Promise<{ ok: boolean; models: string[] }> {
+  const baseUrl = String(
+    config.baseUrl || defaultPreferences[KeyAiServiceBaseUrl],
+  ).trim()
+  const apiKey = String(config.apiKey || '').trim()
+
+  if (!apiKey && !isLocalAiHost(baseUrl)) throw new AppError('error.aiKeyRequired')
+
+  const endpoint = resolveModelsUrl(baseUrl)
+  await requireAiPermission(baseUrl, signal)
+  const headers: Record<string, string> = {}
+  if (apiKey) headers.authorization = `Bearer ${apiKey}`
+  const res = await fetch(endpoint, {
+    method: 'GET',
+    signal,
+    credentials: 'omit',
+    redirect: 'error',
+    headers,
+  })
+
+  const rawText = await res.text()
+  let json: any = null
+  try {
+    json = JSON.parse(rawText)
+  } catch {
+    // ignore
+  }
+
+  if (!res.ok) {
+    const errDetail =
+      json?.error?.message || json?.[0]?.error?.message || json?.message || rawText.slice(0, 200) || `HTTP ${res.status}`
+    throw new AppError('error.aiHttp', { status: res.status, detail: errDetail })
+  }
+
+  const models = parseAiModelList(json, endpoint)
+  if (!models.length) throw new AppError('error.aiModelsEmpty')
+  return { ok: true, models }
 }
 
 async function addMemberToList(listId: string, handle: string, userId: string): Promise<{ ok: boolean; already?: boolean }> {
@@ -859,6 +903,8 @@ async function executeAiRequest(message: AiRequest, signal: AbortSignal, onProgr
       return { ok: true, ...await callAiRepostApi(message.source, signal, message.overrideConfig, message.locale === 'en' || message.locale === 'zh-CN' ? message.locale : getLocale()) }
     case 'XF_TEST_AI_CONNECTION':
       return await testAiConnection(message.config || {}, signal)
+    case 'XF_FETCH_AI_MODELS':
+      return await fetchAiModels(message.config || {}, signal)
     case 'XF_FETCH_TWEET_FULL_TEXT': {
       const source = await fetchTweetFullContentById(String(message.tweetId || ''), signal)
       return { ok: Boolean(source), source }

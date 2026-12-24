@@ -1,3 +1,8 @@
+import { extractTweetId } from '../../../shared/parse-tweet'
+import { closestTweet, getTweetSection } from '../../../shared/x-dom'
+
+const TWEET_TEXT_SELECTOR = '[data-testid="tweetText"], [data-app-frame] [id$="-text"][lang]'
+const TWEET_SCAN_THROTTLE_MS = 150
 import { TranslateExtensionClient } from '../../../shared/translate/extension-client'
 import { getExtensionRuntime, TRANSLATE_MSG } from '../../../shared/translate/messages'
 import { createTranslationCopyButton } from '../../../shared/translate/translation-copy'
@@ -15,7 +20,7 @@ import { ACCENT, accentAlpha } from '../../utilities/colors'
 import { showTranslationToast } from './paragraph-translator'
 
 export function extractTweetIdFromElement(el: HTMLElement): string | null {
-  const article = el.closest<HTMLElement>('article')
+  const article = closestTweet(el) || el.closest<HTMLElement>('article')
   const quoteCard = el.closest<HTMLElement>('[role="link"], [data-testid="quoteTweet"]')
 
   // 1. 若当前推文位于主推文 article 内部嵌套的引用卡片（Quote Tweet）中
@@ -35,6 +40,8 @@ export function extractTweetIdFromElement(el: HTMLElement): string | null {
 
   // 2. 普通主推文：在所属 article 内部查找，排除内层引用卡片中的链接
   if (article) {
+    const ownId = extractTweetId(article)
+    if (ownId && getTweetSection(article, 'text') === el) return ownId
     const timeLink = article.querySelector<HTMLAnchorElement>('time')?.closest<HTMLAnchorElement>('a[href*="/status/"]')
     if (timeLink) {
       const timeId = findTweetIdFromUrls([timeLink.getAttribute('href') || timeLink.href])
@@ -488,6 +495,8 @@ export class TweetTranslationManager {
   private observer: MutationObserver | null = null
   private config: PublicTranslateConfig | null = null
   private scanTimer: ReturnType<typeof setTimeout> | null = null
+  private lastScanAt = 0
+  private scanPending = false
   private hotkeyListener: ((e: KeyboardEvent) => void) | null = null
   private messageListener: ((message: any, sender: any, sendResponse: any) => boolean | void) | null = null
   private readonly bindGlobalShortcuts: boolean
@@ -560,11 +569,30 @@ export class TweetTranslationManager {
 
   private ensureObserver() {
     if (this.observer || typeof MutationObserver === 'undefined') return
-    this.observer = new MutationObserver(() => {
-      if (this.scanTimer) clearTimeout(this.scanTimer)
-      this.scanTimer = setTimeout(() => {
+    this.observer = new MutationObserver((mutations) => {
+      const relevant = mutations.some((m) => {
+        const el = m.target.nodeType === Node.ELEMENT_NODE ? m.target as Element : m.target.parentElement
+        if (!el) return true
+        return !el.closest('.x-immersive-tweet-container, .dualfeed-article-studio, .xf-jump-replies-btn, .xf-user-followers-badge, .xf-stat-ratio-badge')
+      })
+      if (!relevant) return
+
+      const now = Date.now()
+      const elapsed = now - this.lastScanAt
+      if (elapsed >= TWEET_SCAN_THROTTLE_MS && !this.scanTimer) {
         this.scanTweets()
-      }, 150)
+        return
+      }
+      this.scanPending = true
+      if (!this.scanTimer) {
+        this.scanTimer = setTimeout(() => {
+          this.scanTimer = null
+          if (this.scanPending) {
+            this.scanPending = false
+            this.scanTweets()
+          }
+        }, Math.max(0, TWEET_SCAN_THROTTLE_MS - elapsed))
+      }
     })
 
     this.observer.observe(document.body || document.documentElement, {
@@ -619,6 +647,8 @@ export class TweetTranslationManager {
       clearTimeout(this.scanTimer)
       this.scanTimer = null
     }
+    this.lastScanAt = 0
+    this.scanPending = false
     if (this.observer) {
       this.observer.disconnect()
       this.observer = null
@@ -628,6 +658,7 @@ export class TweetTranslationManager {
   }
 
   scanTweets() {
+    this.lastScanAt = Date.now()
     if (!this.config?.tweetTranslateEnabled) return
 
     this.activeCards.forEach((card, el) => {
@@ -640,12 +671,12 @@ export class TweetTranslationManager {
     const allContainers = document.querySelectorAll<HTMLElement>('.x-immersive-tweet-container')
     allContainers.forEach((container) => {
       const prev = container.previousElementSibling
-      if (!prev || prev.getAttribute('data-testid') !== 'tweetText' || !prev.isConnected) {
+      if (!prev || !prev.matches(TWEET_TEXT_SELECTOR) || !prev.isConnected) {
         container.remove()
       }
     })
 
-    const tweetTextElements = document.querySelectorAll<HTMLElement>('[data-testid="tweetText"]')
+    const tweetTextElements = document.querySelectorAll<HTMLElement>(TWEET_TEXT_SELECTOR)
 
     tweetTextElements.forEach((el) => {
       const existingCard = this.activeCards.get(el)

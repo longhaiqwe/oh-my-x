@@ -4,16 +4,22 @@ import { ASRService } from '../../../shared/translate/asr'
 import { TranslateExtensionClient } from '../../../shared/translate/extension-client'
 import { getExtensionRuntime } from '../../../shared/translate/messages'
 import { LiveASRSession, type LiveASRStatus } from '../../../shared/translate/live-asr'
-import { prepareSubtitlesWithoutPlayback } from '../../../shared/translate/media-pipeline'
+import {
+  extractHlsSubtitles,
+  prepareSubtitlesWithoutPlayback,
+} from '../../../shared/translate/media-pipeline'
+import { extractVideoMediaId } from '../../../shared/translate/media-probe'
 import {
   activeSubtitlePreparation,
   trackSubtitlePreparation,
 } from '../../../shared/translate/preparation-registry'
 import {
+  isPortraitVideo,
   segmentSubtitlesForDisplayWithResult,
   subtitleDisplayWeightLimit,
 } from '../../../shared/translate/sentence-segmentation'
 import {
+  hasMeaningfulSubtitleText,
   MAX_SENTENCE_DISPLAY_WEIGHT,
   mergeSubtitleItems,
   segmentSubtitleItemsIntoSentences,
@@ -41,6 +47,9 @@ interface ResponsiveSubtitleLayout {
   boxPadding: string
   lineHeight: number
   lineGap: number
+  bottomOffset: number
+  maxWidthPct: number
+  copyPaddingRight: number
 }
 
 interface SubtitleDragState {
@@ -52,6 +61,10 @@ interface SubtitleDragState {
   subtitleRect: DOMRect
   videoRect: DOMRect
 }
+
+const WHISPER_HALLUCINATION_PATTERN = /^(?:shh+|you|thank\s*you|thanks(?:\s+for\s+watching)?|bye|goodbye|uh+|um+|oh+|hmm+|huh|music|applause|laughter|subtitles?.*|amara\.?org|subscribe)$/iu
+const IDLE_FADE_DELAY_MS = 5000
+const SUBTITLE_LEAD_SECONDS = 0.22
 
 function clamp(value: number, minimum: number, maximum: number): number {
   if (minimum > maximum) return (minimum + maximum) / 2
@@ -76,44 +89,57 @@ export function responsiveSubtitleLayout(
   videoWidth: number,
   videoHeight: number,
 ): ResponsiveSubtitleLayout {
-  const sourceSize = Math.min(28, Math.max(14, Math.round(configuredSize)))
+  const base = Math.min(28, Math.max(14, Math.round(configuredSize)))
+  const portrait = isPortraitVideo(videoWidth, videoHeight)
 
-  if (videoWidth <= 420 || videoHeight <= 260) {
+  if (videoWidth <= 240 || videoHeight <= 180) {
     return {
-      sourceSize: Math.min(sourceSize, 15) / 2,
-      targetSize: Math.min(Math.max(14, sourceSize - 1), 14) / 2,
-      boxPadding: '2.5px 5px',
-      lineHeight: 1.2,
-      lineGap: 1,
+      sourceSize: Math.min(base, 12),
+      targetSize: Math.min(Math.max(11, base - 1), 11),
+      boxPadding: '4px 8px',
+      lineHeight: 1.25,
+      lineGap: 2,
+      bottomOffset: 42,
+      maxWidthPct: 94,
+      copyPaddingRight: 28,
     }
   }
 
-  if (videoWidth <= 720 || videoHeight <= 420) {
+  if ((portrait && videoWidth <= 480) || videoWidth <= 420) {
     return {
-      sourceSize: Math.min(sourceSize, 18),
-      targetSize: Math.min(Math.max(14, sourceSize - 1), 17),
-      boxPadding: '6px 14px',
-      lineHeight: 1.25,
-      lineGap: 2,
+      sourceSize: videoWidth <= 320 ? Math.min(base, 13) : Math.min(base, 14),
+      targetSize: videoWidth <= 320 ? Math.min(Math.max(12, base - 1), 13) : Math.min(Math.max(13, base - 1), 14),
+      boxPadding: '6px 10px',
+      lineHeight: 1.3,
+      lineGap: 3,
+      bottomOffset: 56,
+      maxWidthPct: 94,
+      copyPaddingRight: 30,
     }
   }
 
-  if (videoWidth <= 1200 || videoHeight <= 680) {
+  if (videoWidth <= 960 || videoHeight <= 540) {
     return {
-      sourceSize: Math.min(sourceSize, 18),
-      targetSize: Math.min(Math.max(14, sourceSize - 1), 17),
-      boxPadding: '6px 14px',
-      lineHeight: 1.25,
-      lineGap: 2,
+      sourceSize: Math.min(base, videoWidth >= 600 ? 18 : 17),
+      targetSize: Math.min(Math.max(14, base - 1), videoWidth >= 600 ? 17 : 16),
+      boxPadding: '7px 14px',
+      lineHeight: 1.32,
+      lineGap: 3,
+      bottomOffset: 62,
+      maxWidthPct: 90,
+      copyPaddingRight: 34,
     }
   }
 
   return {
-    sourceSize,
-    targetSize: Math.max(14, sourceSize - 1),
+    sourceSize: base,
+    targetSize: Math.max(14, base - 1),
     boxPadding: '10px 22px',
     lineHeight: 1.4,
     lineGap: 4,
+    bottomOffset: 75,
+    maxWidthPct: 86,
+    copyPaddingRight: 38,
   }
 }
 
@@ -128,6 +154,8 @@ function buildOverlayCss(bgOpacity: number, fontSize: number): string {
       top: 12px;
       left: 12px;
       right: auto;
+      max-width: calc(100% - 24px);
+      box-sizing: border-box;
       background: rgba(15, 23, 42, 0.88);
       border: 1px solid rgba(255, 255, 255, 0.16);
       color: #FFFFFF;
@@ -162,6 +190,12 @@ function buildOverlayCss(bgOpacity: number, fontSize: number): string {
     .status-badge[data-state="needs-key"] {
       background: rgba(190, 24, 93, 0.92);
       border-color: rgba(255, 255, 255, 0.22);
+    }
+    .status-badge[data-state="error"] .status-label,
+    .status-badge[data-state="needs-key"] .status-label {
+      white-space: normal;
+      word-break: break-word;
+      line-height: 1.35;
     }
     .status-badge[data-state="ready"] {
       background: rgba(5, 150, 105, 0.92);
@@ -214,22 +248,36 @@ function buildOverlayCss(bgOpacity: number, fontSize: number): string {
     }
 
     .subtitle-box {
+      position: relative;
+      box-sizing: border-box;
       pointer-events: auto;
       background: rgba(15, 23, 42, ${safeOpacity});
       backdrop-filter: blur(12px);
       -webkit-backdrop-filter: blur(12px);
       border: 1px solid rgba(255, 255, 255, 0.18);
-      border-radius: 12px;
+      border-radius: 10px;
       padding: var(--subtitle-box-padding, 10px 22px);
-      max-width: 90%;
+      max-width: var(--subtitle-max-width, 90%);
       text-align: center;
       box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.7), 0 8px 10px -6px rgba(0, 0, 0, 0.5);
-      transition: opacity 0.2s ease;
+      transition: opacity 0.08s ease-out;
       cursor: grab;
       touch-action: none;
       user-select: none;
       -webkit-user-select: none;
       will-change: transform;
+    }
+    .subtitle-box.has-copy {
+      padding-right: var(--subtitle-copy-padding-right, 32px);
+    }
+    .subtitle-box .dualfeed-copy-translation--icon {
+      opacity: 0.6;
+      transition: opacity 0.15s ease, background-color 0.15s ease;
+    }
+    .subtitle-box:hover .dualfeed-copy-translation--icon,
+    .subtitle-box .dualfeed-copy-translation--icon:focus-visible,
+    .subtitle-box .dualfeed-copy-translation--icon[data-copy-state="copied"] {
+      opacity: 1;
     }
 
     .line-source {
@@ -239,6 +287,8 @@ function buildOverlayCss(bgOpacity: number, fontSize: number): string {
       font-weight: 600;
       line-height: var(--subtitle-line-height, 1.4);
       margin-bottom: var(--subtitle-line-gap, 4px);
+      overflow-wrap: break-word;
+      word-break: break-word;
       text-shadow: 0 2px 4px rgba(0, 0, 0, 0.9);
     }
 
@@ -248,6 +298,8 @@ function buildOverlayCss(bgOpacity: number, fontSize: number): string {
       font-size: var(--subtitle-target-size, ${targetFont}px);
       font-weight: 600;
       line-height: var(--subtitle-line-height, 1.4);
+      overflow-wrap: break-word;
+      word-break: break-word;
       text-shadow: 0 2px 4px rgba(0, 0, 0, 0.9);
     }
   `
@@ -270,7 +322,9 @@ export class SubtitleOverlay {
   private tweetId: string | null
   private timeUpdateHandler: (() => void) | null = null
   private playHandler: (() => void) | null = null
+  private pauseHandler: (() => void) | null = null
   private fullscreenChangeHandler: (() => void) | null = null
+  private hoverTarget: HTMLElement | null = null
   private animationFrameId: number | null = null
   private liveASRSession: LiveASRSession | null = null
   private destroyed = false
@@ -278,22 +332,26 @@ export class SubtitleOverlay {
   private sourceFullyPrepared = false
   private sourceSegmentation: SubtitleSegmentationMethod | undefined
   private maxDisplayWeight = MAX_SENTENCE_DISPLAY_WEIGHT
+  private lastLayoutKey = ''
   private subtitleOffset = { x: 0, y: 0 }
   private subtitleDragState: SubtitleDragState | null = null
   private statusBadgeDismissed = false
   private readyFadeTimeout: ReturnType<typeof setTimeout> | null = null
+  private idleFadeTimeout: ReturnType<typeof setTimeout> | null = null
+  private isPointerInsideArea = false
   private videoPointerEnterHandler: (() => void) | null = null
-  private videoPointerLeaveHandler: (() => void) | null = null
+  private videoPointerLeaveHandler: ((event: Event) => void) | null = null
 
   private readonly statusClickHandler = (event: MouseEvent) => {
     if (this.statusBadgeDismissed) return
     const target = event.target as HTMLElement | null
     if (target?.closest('.status-close-btn')) return
-    if (!this.config?.hasAsrApiKey) {
+    if (!this.config?.hasAsrApiKey && !this.hasDetectableHlsSource()) {
       openExtensionSettings('settings')
       return
     }
-    void this.generateAISubtitles()
+    const forceRegenerate = this.statusBadgeEl?.dataset.state === 'ready'
+    void this.generateAISubtitles(forceRegenerate)
   }
 
   private readonly subtitlePointerDownHandler = (event: PointerEvent) => {
@@ -490,6 +548,7 @@ export class SubtitleOverlay {
     this.subtitleTextEl = document.createElement('div')
     this.subtitleTextEl.className = 'subtitle-box'
     this.subtitleTextEl.style.opacity = '0'
+    this.subtitleTextEl.style.pointerEvents = 'none'
     this.subtitleTextEl.title = '拖动可调整字幕位置'
     this.subtitleTextEl.addEventListener('pointerdown', this.subtitlePointerDownHandler)
 
@@ -513,12 +572,87 @@ export class SubtitleOverlay {
         this.container.style.width = `${rect.width}px`
         this.container.style.height = `${rect.height}px`
         this.applyResponsiveLayout(rect.width, rect.height)
+        if (this.subtitles.length > 0) {
+          this.updateCurrentTime(this.video.currentTime)
+        }
       }
 
       this.animationFrameId = requestAnimationFrame(updatePosition)
     }
 
     updatePosition()
+  }
+
+  private resolveHoverTarget(): HTMLElement {
+    const videoRect = this.video.getBoundingClientRect()
+    const hasValidVideoRect = videoRect.width > 0 && videoRect.height > 0
+    let target: HTMLElement = this.video
+    let parent = this.video.parentElement
+    let depth = 0
+    while (
+      parent
+      && depth < 3
+      && parent !== document.body
+      && parent !== document.documentElement
+    ) {
+      if (!hasValidVideoRect) break
+      const parentRect = parent.getBoundingClientRect()
+      if (
+        parentRect.width > 0
+        && parentRect.height > 0
+        && Math.abs(parentRect.width - videoRect.width) <= 12
+        && Math.abs(parentRect.height - videoRect.height) <= 12
+      ) {
+        target = parent
+        parent = parent.parentElement
+        depth += 1
+        continue
+      }
+      break
+    }
+    return target
+  }
+
+  private isNodeInsidePlayerArea(node: Node | null): boolean {
+    if (!node) return false
+    return Boolean(
+      this.video.contains(node)
+      || this.hoverTarget?.contains(node)
+      || this.container?.contains(node)
+      || this.statusBadgeEl?.contains(node),
+    )
+  }
+
+  private clearFadeTimers() {
+    if (this.readyFadeTimeout) {
+      clearTimeout(this.readyFadeTimeout)
+      this.readyFadeTimeout = null
+    }
+    if (this.idleFadeTimeout) {
+      clearTimeout(this.idleFadeTimeout)
+      this.idleFadeTimeout = null
+    }
+  }
+
+  private scheduleIdleFade() {
+    if (this.idleFadeTimeout) {
+      clearTimeout(this.idleFadeTimeout)
+      this.idleFadeTimeout = null
+    }
+    if (this.destroyed || this.statusBadgeDismissed || this.isPointerInsideArea) return
+    if (this.statusBadgeEl?.dataset.state !== 'idle' || this.video.paused) return
+    this.idleFadeTimeout = setTimeout(() => {
+      this.idleFadeTimeout = null
+      if (
+        !this.destroyed
+        && !this.statusBadgeDismissed
+        && !this.isPointerInsideArea
+        && this.statusBadgeEl?.dataset.state === 'idle'
+        && !this.video.paused
+      ) {
+        this.statusBadgeEl.classList.add('video-idle')
+      }
+    }, IDLE_FADE_DELAY_MS)
   }
 
   private bindVideoEvents() {
@@ -528,25 +662,51 @@ export class SubtitleOverlay {
     this.playHandler = () => {
       this.updateCurrentTime(this.video.currentTime)
       if (this.statusBadgeEl?.dataset.state === 'idle' && !this.statusBadgeDismissed) {
-        this.statusBadgeEl.classList.add('video-idle')
+        this.statusBadgeEl.classList.remove('video-idle')
+        this.scheduleIdleFade()
+      }
+    }
+    this.pauseHandler = () => {
+      if (this.idleFadeTimeout) {
+        clearTimeout(this.idleFadeTimeout)
+        this.idleFadeTimeout = null
+      }
+      if (!this.statusBadgeDismissed && this.statusBadgeEl?.dataset.state === 'idle') {
+        this.statusBadgeEl.classList.remove('video-idle')
       }
     }
     this.fullscreenChangeHandler = () => this.syncOverlayParent()
     this.videoPointerEnterHandler = () => {
       if (this.statusBadgeDismissed || !this.statusBadgeEl) return
-      this.statusBadgeEl.classList.remove('video-idle')
+      this.isPointerInsideArea = true
+      this.clearFadeTimers()
+      this.statusBadgeEl.classList.remove('video-idle', 'fade-out')
     }
-    this.videoPointerLeaveHandler = () => {
+    this.videoPointerLeaveHandler = (event: Event) => {
       if (this.statusBadgeDismissed || !this.statusBadgeEl) return
+      const next = (event as PointerEvent).relatedTarget as Node | null
+      if (this.isNodeInsidePlayerArea(next)) return
+      this.isPointerInsideArea = false
       if (this.statusBadgeEl.dataset.state === 'idle' && !this.video.paused) {
         this.statusBadgeEl.classList.add('video-idle')
+      } else if (this.statusBadgeEl.dataset.state === 'ready') {
+        this.statusBadgeEl.classList.add('fade-out')
       }
     }
 
+    this.hoverTarget = this.resolveHoverTarget()
     this.video.addEventListener('timeupdate', this.timeUpdateHandler)
+    this.video.addEventListener('seeked', this.timeUpdateHandler)
     this.video.addEventListener('play', this.playHandler)
+    this.video.addEventListener('pause', this.pauseHandler)
     this.video.addEventListener('pointerenter', this.videoPointerEnterHandler)
     this.video.addEventListener('pointerleave', this.videoPointerLeaveHandler)
+    if (this.hoverTarget !== this.video) {
+      this.hoverTarget.addEventListener('pointerenter', this.videoPointerEnterHandler)
+      this.hoverTarget.addEventListener('pointerleave', this.videoPointerLeaveHandler)
+    }
+    this.statusBadgeEl?.addEventListener('pointerenter', this.videoPointerEnterHandler)
+    this.statusBadgeEl?.addEventListener('pointerleave', this.videoPointerLeaveHandler)
     document.addEventListener('fullscreenchange', this.fullscreenChangeHandler)
   }
 
@@ -573,16 +733,29 @@ export class SubtitleOverlay {
     const rect = this.video.getBoundingClientRect()
     const width = rect.width || this.video.clientWidth || 0
     if (width <= 0) return
+    const height = rect.height
+      || this.video.offsetHeight
+      || (width > 0 && this.video.videoWidth > 0 && this.video.videoHeight > 0
+        ? width * (this.video.videoHeight / this.video.videoWidth)
+        : 0)
     const layout = responsiveSubtitleLayout(
       this.config.fontSize,
       width,
-      rect.height || this.video.offsetHeight || 0,
+      height,
     )
-    this.maxDisplayWeight = subtitleDisplayWeightLimit(width, layout.sourceSize)
+    this.maxDisplayWeight = subtitleDisplayWeightLimit(width, layout.sourceSize, height)
+  }
+
+  private translationIncompleteMessage(prefix: string): string {
+    const raw = TranslationService.lastErrorMessage.trim().replace(/\s+/g, ' ')
+    if (!raw) return `${prefix}，请重试`
+    const shortDetail = raw.length > 64 ? `${raw.slice(0, 63)}…` : raw
+    return `${prefix}：${shortDetail}（点击重试）`
   }
 
   private async loadSubtitles() {
     if (!this.config || this.destroyed) return
+    this.refreshDisplayWeightLimit()
 
     this.liveASRSession?.destroy()
     this.liveASRSession = null
@@ -596,7 +769,10 @@ export class SubtitleOverlay {
       return
     }
 
-    const cached = await TranslateExtensionClient.getSubtitlesCache(this.videoId)
+    const rawCached = await TranslateExtensionClient.getSubtitlesCache(this.videoId)
+    const cached = this.hasUsableCachedSubtitles(rawCached)
+      ? rawCached
+      : null
     const cacheKey = translationCacheKey(this.config)
     const cacheIsFullyPrepared = this.isFullyPreparedCache(cached)
     this.sourceFullyPrepared = cacheIsFullyPrepared
@@ -696,7 +872,7 @@ export class SubtitleOverlay {
         this.config.autoTranslate
         && !this.hasCompatibleTranslations(this.rawSubtitles, this.subtitles)
       ) {
-        this.setStatus('完整字幕已缓存，但翻译尚未完成，点击重试', 'error')
+        this.setStatus(this.translationIncompleteMessage('完整字幕已缓存，但翻译尚未完成'), 'error')
         return
       }
       this.setStatus(
@@ -708,11 +884,11 @@ export class SubtitleOverlay {
       return
     }
 
-    if (!this.config.asrEnabled) {
+    if (!this.config.asrEnabled && !this.hasDetectableHlsSource()) {
       this.setStatus('语音识别已关闭', 'idle')
       return
     }
-    if (!this.config.hasAsrApiKey) {
+    if (!this.config.hasAsrApiKey && !this.hasDetectableHlsSource()) {
       this.setStatus('请在扩展设置中配置语音识别 API Key', 'needs-key')
       return
     }
@@ -720,33 +896,41 @@ export class SubtitleOverlay {
     this.setStatus('点击开始生成双语字幕', 'idle')
   }
 
-  private async generateAISubtitles() {
+  private hasDetectableHlsSource(): boolean {
+    return Boolean(
+      this.video.getAttribute('data-xf-hls-url')
+      || extractVideoMediaId(this.video),
+    )
+  }
+
+  private async generateAISubtitles(forceRegenerate = false) {
     if (
       !this.config
       || this.destroyed
       || this.generationStarted
       || activeSubtitlePreparation(this.videoId)
-      || !this.config.asrEnabled
-      || !this.config.hasAsrApiKey
+      || ((!this.config.asrEnabled || !this.config.hasAsrApiKey) && !this.hasDetectableHlsSource())
     ) {
       return
     }
 
     await trackSubtitlePreparation(
       this.videoId,
-      () => this.runSubtitleGeneration(),
+      () => this.runSubtitleGeneration(forceRegenerate),
     )
   }
 
-  private async runSubtitleGeneration() {
+  private async runSubtitleGeneration(forceRegenerate = false) {
     if (!this.config) return
+    this.refreshDisplayWeightLimit()
 
     this.generationStarted = true
     const prepareCompletely = this.config.subtitlePreparationMode === 'complete'
     try {
       this.setStatus('正在生成双语字幕', 'loading', 5)
       if (
-        this.sourceFullyPrepared
+        !forceRegenerate
+        && this.sourceFullyPrepared
         && this.rawSubtitles.length > 0
         && this.config.autoTranslate
         && !this.hasCompatibleTranslations(this.rawSubtitles, this.subtitles)
@@ -781,6 +965,36 @@ export class SubtitleOverlay {
         this.setStatus('正在整理并翻译字幕', 'loading', 70)
         if (!(await this.finalizePreparedSubtitles(nativeSubtitles))) return
         this.setStatus('已读取视频原生双语字幕', 'ready', 100)
+        return
+      }
+
+      this.setStatus('正在检查视频内嵌字幕', 'loading', 10)
+      let hlsSubtitles: SubtitleItem[] = []
+      try {
+        hlsSubtitles = await extractHlsSubtitles({
+          video: this.video,
+          videoId: this.videoId,
+          pageUrl: window.location.href,
+          pageHtml: document.documentElement.outerHTML,
+          config: this.config,
+        })
+      } catch (error) {
+        if (isExtensionContextInvalidated(error)) throw error
+        console.warn('[oh-my-x] HLS native subtitle extraction failed:', error)
+      }
+      if (hlsSubtitles.length > 0) {
+        this.setStatus('正在整理并翻译视频字幕', 'loading', 70)
+        if (!(await this.finalizePreparedSubtitles(hlsSubtitles))) return
+        this.setStatus('已读取视频原生双语字幕', 'ready', 100)
+        return
+      }
+
+      if (!this.config.asrEnabled) {
+        this.setStatus('语音识别已关闭', 'idle')
+        return
+      }
+      if (!this.config.hasAsrApiKey) {
+        this.setStatus('请在扩展设置中配置语音识别 API Key', 'needs-key')
         return
       }
 
@@ -956,6 +1170,7 @@ export class SubtitleOverlay {
     mediaDuration = this.video.duration,
   ): Promise<boolean> {
     if (!this.config || items.length === 0) return false
+    this.refreshDisplayWeightLimit()
     const sourceItems = items.map(
       ({ translation: _translation, ...item }) => item,
     )
@@ -996,8 +1211,39 @@ export class SubtitleOverlay {
     }
   }
 
+  private hasUsableCachedSubtitles(cached: SubtitleCacheRecord | null): boolean {
+    if (!cached || !cached.source.some((item) => hasMeaningfulSubtitleText(item.text))) {
+      return false
+    }
+    const knownDuration = Number.isFinite(this.video.duration) && this.video.duration > 0
+      ? this.video.duration
+      : Number.isFinite(cached.mediaDuration) && (cached.mediaDuration ?? 0) > 0
+        ? cached.mediaDuration!
+        : 0
+
+    const nonEmptyItems = cached.source.filter((item) => hasMeaningfulSubtitleText(item.text))
+    const allHallucinations = nonEmptyItems.every((item) => {
+      const normalized = item.text.replace(/[^\p{L}\p{N}\s]+/gu, ' ').replace(/\s+/gu, ' ').trim()
+      return WHISPER_HALLUCINATION_PATTERN.test(normalized)
+    })
+    if (allHallucinations && (knownDuration >= 15 || cached.source.length <= 6)) {
+      return false
+    }
+
+    const meaningfulChars = nonEmptyItems.reduce((total, item) => (
+      total + (item.text.match(/[\p{L}\p{N}]/gu)?.length || 0)
+    ), 0)
+    if (knownDuration >= 45) {
+      if (meaningfulChars < Math.max(24, Math.round(knownDuration * 0.45))) return false
+    } else if (knownDuration >= 20 && meaningfulChars < 12) {
+      return false
+    }
+    return true
+  }
+
   private isFullyPreparedCache(cached: SubtitleCacheRecord | null): boolean {
     if (!cached?.fullyPrepared || cached.source.length === 0) return false
+    if (!this.hasUsableCachedSubtitles(cached)) return false
 
     const cachedDuration = Number(cached.mediaDuration)
     if (!Number.isFinite(cachedDuration) || cachedDuration <= 0) return true
@@ -1022,7 +1268,7 @@ export class SubtitleOverlay {
       this.preparationMetadata(mediaDuration),
     )
     if (this.config.autoTranslate && !hasCompleteTranslation) {
-      this.setStatus('字幕已识别，但翻译尚未完成，请重试', 'error')
+      this.setStatus(this.translationIncompleteMessage('字幕已识别，但翻译尚未完成'), 'error')
       return false
     }
     return true
@@ -1084,19 +1330,28 @@ export class SubtitleOverlay {
       }
     }
 
-    if (this.readyFadeTimeout) {
-      clearTimeout(this.readyFadeTimeout)
-      this.readyFadeTimeout = null
-    }
+    this.clearFadeTimers()
     if (state === 'ready') {
-      this.statusBadgeEl.classList.remove('fade-out')
-      this.readyFadeTimeout = setTimeout(() => {
-        if (!this.destroyed && this.statusBadgeEl?.dataset.state === 'ready') {
-          this.statusBadgeEl.classList.add('fade-out')
-        }
-      }, 3000)
+      this.statusBadgeEl.classList.remove('fade-out', 'video-idle')
+      if (!this.isPointerInsideArea) {
+        this.readyFadeTimeout = setTimeout(() => {
+          this.readyFadeTimeout = null
+          if (
+            !this.destroyed
+            && !this.isPointerInsideArea
+            && this.statusBadgeEl?.dataset.state === 'ready'
+          ) {
+            this.statusBadgeEl.classList.add('fade-out')
+          }
+        }, 3000)
+      }
+    } else if (state === 'idle') {
+      this.statusBadgeEl.classList.remove('fade-out', 'video-idle')
+      if (!this.video.paused && !this.isPointerInsideArea) {
+        this.scheduleIdleFade()
+      }
     } else {
-      this.statusBadgeEl.classList.remove('fade-out')
+      this.statusBadgeEl.classList.remove('fade-out', 'video-idle')
     }
   }
 
@@ -1109,7 +1364,8 @@ export class SubtitleOverlay {
       return
     }
 
-    const matched = ASRService.getCurrentSubtitle(this.subtitles, currentTime)
+    const lookupTime = Math.max(0, currentTime + SUBTITLE_LEAD_SECONDS)
+    const matched = ASRService.getCurrentSubtitle(this.subtitles, lookupTime)
     if (matched !== this.currentSubtitle) {
       this.currentSubtitle = matched
       this.updateDisplay()
@@ -1121,6 +1377,7 @@ export class SubtitleOverlay {
 
     if (!this.currentSubtitle) {
       this.subtitleTextEl.style.opacity = '0'
+      this.subtitleTextEl.style.pointerEvents = 'none'
       this.subtitleTextEl.innerHTML = ''
       return
     }
@@ -1139,11 +1396,21 @@ export class SubtitleOverlay {
       html += `<div class="line-target">${this.escapeHTML(this.currentSubtitle.translation!)}</div>`
     }
 
+    const showCopy = Boolean(hasTranslation && mode !== 'source-only')
+    this.subtitleTextEl.classList.toggle('has-copy', showCopy)
     this.subtitleTextEl.style.opacity = html ? '1' : '0'
+    this.subtitleTextEl.style.pointerEvents = html ? 'auto' : 'none'
     this.subtitleTextEl.innerHTML = html
-    if (hasTranslation && mode !== 'source-only') {
+    if (showCopy) {
       const translation = this.currentSubtitle.translation!
-      const copyButton = createTranslationCopyButton(() => translation, '复制当前译文')
+      const copyButton = createTranslationCopyButton(() => translation, '复制当前译文', {
+        variant: 'icon',
+        tooltip: '复制当前译文',
+      })
+      copyButton.style.top = '4px'
+      copyButton.style.right = '4px'
+      copyButton.style.width = '22px'
+      copyButton.style.height = '22px'
       copyButton.style.color = '#CBD5E1'
       this.subtitleTextEl.appendChild(copyButton)
     }
@@ -1155,6 +1422,7 @@ export class SubtitleOverlay {
     if (styleEl) {
       styleEl.textContent = buildOverlayCss(this.config.bgOpacity, this.config.fontSize)
     }
+    this.lastLayoutKey = ''
     const rect = this.video.getBoundingClientRect()
     this.applyResponsiveLayout(rect.width, rect.height)
   }
@@ -1166,11 +1434,17 @@ export class SubtitleOverlay {
       videoWidth,
       videoHeight,
     )
+    const key = `${layout.sourceSize}|${layout.targetSize}|${layout.boxPadding}|${layout.lineHeight}|${layout.lineGap}|${layout.bottomOffset}|${layout.maxWidthPct}|${layout.copyPaddingRight}`
+    if (key === this.lastLayoutKey) return
+    this.lastLayoutKey = key
+    this.container.style.paddingBottom = `${layout.bottomOffset}px`
     this.container.style.setProperty('--subtitle-source-size', `${layout.sourceSize}px`)
     this.container.style.setProperty('--subtitle-target-size', `${layout.targetSize}px`)
     this.container.style.setProperty('--subtitle-box-padding', layout.boxPadding)
     this.container.style.setProperty('--subtitle-line-height', `${layout.lineHeight}`)
     this.container.style.setProperty('--subtitle-line-gap', `${layout.lineGap}px`)
+    this.container.style.setProperty('--subtitle-max-width', `${layout.maxWidthPct}%`)
+    this.container.style.setProperty('--subtitle-copy-padding-right', `${layout.copyPaddingRight}px`)
   }
 
   private applySubtitleOffset() {
@@ -1207,26 +1481,36 @@ export class SubtitleOverlay {
     this.destroyed = true
     this.liveASRSession?.destroy()
     this.liveASRSession = null
-    if (this.readyFadeTimeout) {
-      clearTimeout(this.readyFadeTimeout)
-      this.readyFadeTimeout = null
-    }
+    this.clearFadeTimers()
     if (this.animationFrameId !== null) {
       cancelAnimationFrame(this.animationFrameId)
       this.animationFrameId = null
     }
     if (this.timeUpdateHandler) {
       this.video.removeEventListener('timeupdate', this.timeUpdateHandler)
+      this.video.removeEventListener('seeked', this.timeUpdateHandler)
     }
     if (this.playHandler) {
       this.video.removeEventListener('play', this.playHandler)
     }
+    if (this.pauseHandler) {
+      this.video.removeEventListener('pause', this.pauseHandler)
+    }
     if (this.videoPointerEnterHandler) {
       this.video.removeEventListener('pointerenter', this.videoPointerEnterHandler)
+      if (this.hoverTarget && this.hoverTarget !== this.video) {
+        this.hoverTarget.removeEventListener('pointerenter', this.videoPointerEnterHandler)
+      }
+      this.statusBadgeEl?.removeEventListener('pointerenter', this.videoPointerEnterHandler)
     }
     if (this.videoPointerLeaveHandler) {
       this.video.removeEventListener('pointerleave', this.videoPointerLeaveHandler)
+      if (this.hoverTarget && this.hoverTarget !== this.video) {
+        this.hoverTarget.removeEventListener('pointerleave', this.videoPointerLeaveHandler)
+      }
+      this.statusBadgeEl?.removeEventListener('pointerleave', this.videoPointerLeaveHandler)
     }
+    this.hoverTarget = null
     if (this.fullscreenChangeHandler) {
       document.removeEventListener('fullscreenchange', this.fullscreenChangeHandler)
     }

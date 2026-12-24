@@ -1,3 +1,4 @@
+import { findTweets } from '../../shared/x-dom'
 import { t } from '../../shared/i18n'
 import { KeyJumpRepliesPosition, KeyJumpToReplies } from '../../storage-keys'
 import { getStorage, setStorage } from '../utilities/storage'
@@ -209,7 +210,7 @@ export class ReplyAssistant {
     }
 
     // 次优：普通推文主贴
-    const articles = Array.from(document.querySelectorAll<HTMLElement>('article[data-testid="tweet"]'))
+    const articles = findTweets()
     return articles[0] || null
   }
 
@@ -219,7 +220,7 @@ export class ReplyAssistant {
   public getReplyTargetElement(): HTMLElement | null {
     // 优先：主内容下方真正的回复输入框（严格排除侧边栏发帖按钮 [data-testid="composer"]）
     const composer = document.querySelector<HTMLElement>(
-      '[data-testid="tweetTextarea_0"], [data-testid="inlineReplyComposer"]'
+      '[data-testid="tweetTextarea_0"], [data-testid="inlineReplyComposer"], [data-app-frame] main [data-composer] textarea'
     )
     if (composer) {
       return composer.closest('[data-testid="cellInnerDiv"]') || composer
@@ -230,7 +231,7 @@ export class ReplyAssistant {
       '[aria-label*="对话"], [aria-label*="Conversation"], [aria-label*="会話"]'
     )
     if (conversationTimeline) {
-      const firstReply = conversationTimeline.querySelector<HTMLElement>('article[data-testid="tweet"]')
+      const firstReply = findTweets(conversationTimeline)[0]
       if (firstReply) {
         return firstReply.closest('[data-testid="cellInnerDiv"]') || firstReply
       }
@@ -259,7 +260,7 @@ export class ReplyAssistant {
       // 视口到达文章末尾后，虚拟列表会立即挂载评论与输入框，做一次平滑微调对齐
       setTimeout(() => {
         const composer = document.querySelector<HTMLElement>(
-          '[data-testid="tweetTextarea_0"], [data-testid="inlineReplyComposer"]'
+          '[data-testid="tweetTextarea_0"], [data-testid="inlineReplyComposer"], [data-app-frame] main [data-composer] textarea'
         )
         if (composer) {
           composer.scrollIntoView({ behavior: 'smooth', block: 'center' })
@@ -510,24 +511,26 @@ export class ReplyAssistant {
 
     const textEl = this.jumpButton.querySelector('.xf-jump-text')
     const svgEl = this.jumpButton.querySelector('svg')
-    if (this.isAtReplies) {
-      if (textEl) textEl.textContent = t('jumpPage.backToPost')
-      if (svgEl) {
-        svgEl.innerHTML = `
+    const nextText = this.isAtReplies ? t('jumpPage.backToPost') : t('jumpPage.toReplies')
+    const nextDir = this.isAtReplies ? 'up' : 'down'
+    if (textEl && textEl.textContent !== nextText) {
+      textEl.textContent = nextText
+    }
+    if (svgEl && (svgEl as unknown as HTMLElement).dataset?.xfJumpDir !== nextDir) {
+      if ((svgEl as unknown as HTMLElement).dataset) {
+        (svgEl as unknown as HTMLElement).dataset.xfJumpDir = nextDir
+      }
+      svgEl.innerHTML = this.isAtReplies
+        ? `
           <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
           <path d="M12 14V8"></path>
           <path d="M9 11l3-3 3 3"></path>
         `
-      }
-    } else {
-      if (textEl) textEl.textContent = t('jumpPage.toReplies')
-      if (svgEl) {
-        svgEl.innerHTML = `
+        : `
           <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
           <path d="M12 8v6"></path>
           <path d="M9 11l3 3 3-3"></path>
         `
-      }
     }
   }
 

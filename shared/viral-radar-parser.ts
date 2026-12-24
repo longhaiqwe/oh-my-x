@@ -1,3 +1,4 @@
+import { extractTweetTime } from './parse-tweet'
 /**
  * 爆款雷达 - 推文流速（Impressions Velocity）解析与分类算法
  */
@@ -51,7 +52,7 @@ export function parseNumberWithSuffix(str: string): number | null {
 }
 
 const NESTED_VIEW_BOUNDARY =
-  'article[data-testid="tweet"], div[role="link"], [data-testid="tweetText"], [data-testid="twitterArticleRichTextView"]'
+  'article[data-testid="tweet"], div[role="link"], [data-testid="tweetText"], [data-testid="twitterArticleRichTextView"], [data-article-part="body"], .xf-article-top-stats'
 
 function belongsToArticle(el: Element, article: Element): boolean {
   const boundary = el.closest(NESTED_VIEW_BOUNDARY)
@@ -176,7 +177,7 @@ export function extractTweetPublishTime(article: HTMLElement, detailStatusId?: s
   const ts = Date.parse(timeEl?.getAttribute('datetime') || '')
   if (!Number.isNaN(ts)) return ts
 
-  if (!detailStatusId) return null
+  if (!detailStatusId) return extractTweetTime(article)
   const twitterEpochMs = 1288834974657
   return Number(BigInt(detailStatusId) >> 22n) + twitterEpochMs
 }

@@ -259,4 +259,31 @@ describe('creator-nav', () => {
       expect(STATIC_NAV_ITEMS.find((nav) => nav.id === item.id)?.innerHTML).toContain('<path')
     }
   })
+
+  it('x-web 侧边栏下 Radar 和灵感文字粗细与未选中原生项一致，激活时加粗', () => {
+    document.body.innerHTML = `
+      <div data-app-frame>
+        <div data-app-frame-nav style="width: 256px;">
+          <nav>
+            <a href="/home" aria-current="page"><span><svg viewBox="0 0 24 24"></svg><span data-label="主页" class="font-bold" style="font-size: 17px; font-weight: 700;">主页</span></span></a>
+            <a href="/explore"><span><svg viewBox="0 0 24 24"></svg><span data-label="探索" style="font-size: 17px; font-weight: 500;">探索</span></span></a>
+            <a href="/me"><svg data-icon="icon-person" viewBox="0 0 24 24"></svg><span data-label="个人资料" style="font-size: 17px; font-weight: 500;">个人资料</span></a>
+          </nav>
+        </div>
+      </div>
+    `
+    changeRadarButton('on')
+    changeInspirationButton('on')
+    const radarLabel = entry('radar')!.querySelector<HTMLElement>('[data-label]')!
+    const inspirationLabel = entry('inspiration')!.querySelector<HTMLElement>('[data-label]')!
+    expect(radarLabel.style.fontWeight).toBe('500')
+    expect(radarLabel.style.fontSize).toBe('17px')
+    expect(radarLabel.classList.contains('font-bold')).toBe(false)
+    expect(inspirationLabel.style.fontWeight).toBe('500')
+
+    window.history.pushState({}, '', '/i/radar')
+    ensureCreatorNavEntries()
+    expect(radarLabel.style.fontWeight).toBe('700')
+    expect(inspirationLabel.style.fontWeight).toBe('500')
+  })
 })

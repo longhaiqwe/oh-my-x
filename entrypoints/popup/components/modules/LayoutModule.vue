@@ -58,7 +58,7 @@ async function back() {
 }
 
 import {
- KeyTweetButton, KeySidebarColumn, KeyArticleToc, KeyTimelineWidth, KeyNavigationWidth,
+ KeyTweetButton, KeySidebarColumn, KeyArticleToc, KeyArticleTopStats, KeyTimelineWidth, KeyNavigationWidth,
  KeySearchDefaultLatest, KeySearchFilterBar, KeySearchAskGrok, KeySearchEnterGrok, KeySearchAiQuery,
 } from '../../../../storage-keys'
 import { useI18n } from '../../composables/useI18n'
@@ -111,6 +111,11 @@ const { t, featureText, moduleText } = useI18n()
    <FeatureCard feature-id="articleToc" variant="row">
     <template #control>
      <FeatureSwitch :storage-key="KeyArticleToc" :label="featureText('articleToc', 'label')" />
+    </template>
+   </FeatureCard>
+   <FeatureCard feature-id="articleTopStats" variant="row">
+    <template #control>
+     <FeatureSwitch :storage-key="KeyArticleTopStats" :label="featureText('articleTopStats', 'label')" />
     </template>
    </FeatureCard>
   </FeatureList>

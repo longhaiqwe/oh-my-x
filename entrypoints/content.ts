@@ -39,6 +39,7 @@ import {
   KeyQuickLists,
   KeyFavoriteBloggers,
   KeyFavoriteBloggersEnabled,
+  KeyFavoriteBloggersNavEnabled,
   KeyJumpToReplies,
   KeySortRepliesByTime,
   KeyRepliesSortOrder,
@@ -209,7 +210,7 @@ export default defineContentScript({
         void runTweetFilter(true)
       }
 
-      if (changes[KeyFavoriteBloggers] || changes[KeyFavoriteBloggersEnabled]) {
+      if (changes[KeyFavoriteBloggers] || changes[KeyFavoriteBloggersEnabled] || changes[KeyFavoriteBloggersNavEnabled]) {
         void runFavoriteBloggersFeature()
       }
 
@@ -234,10 +235,10 @@ export default defineContentScript({
       notifyInterceptorEnabled(enabled)
       if (!enabled) return
       await initI18n()
+      void startTranslateFeatures()
       await initializeExtension()
       startOwnPostSync()
       startRewind()
-      void startTranslateFeatures()
       currentSettings = normalizeSettings(await getStorage([...allSettingsKeys]))
 
       const spamEnabled = (await getStorage(KeySpamFilterEnabled)) === 'on'

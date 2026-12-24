@@ -156,4 +156,30 @@ describe('TweetTranslationManager 与引用推文隔离', () => {
     await manager.reloadConfig(makeConfig({ tweetTranslateEnabled: false }))
     expect(document.querySelector('.x-immersive-tweet-container')).toBeNull()
   })
+
+  it('在持续 DOM 变更下新插入外文推文仍能挂载翻译按钮（无防抖饥饿）', async () => {
+    vi.useFakeTimers()
+    document.body.innerHTML = '<div id="noise"></div>'
+    vi.spyOn(TranslateExtensionClient, 'getPublicConfig').mockResolvedValue(makeConfig())
+
+    manager = new TweetTranslationManager()
+    await manager.start()
+
+    const noise = document.getElementById('noise')!
+    const article = document.createElement('article')
+    article.innerHTML = `
+      <a href="/alice/status/1900100099"><time>1m</time></a>
+      <div data-testid="tweetText">Another English post inserted during heavy mutations.</div>
+    `
+    document.body.appendChild(article)
+
+    for (let i = 0; i < 5; i += 1) {
+      noise.textContent = `tick-${i}`
+      await Promise.resolve()
+      await vi.advanceTimersByTimeAsync(50)
+    }
+
+    expect(document.querySelector('.x-immersive-tweet-container')).not.toBeNull()
+    vi.useRealTimers()
+  })
 })

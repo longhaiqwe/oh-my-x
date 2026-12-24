@@ -257,7 +257,8 @@ export function extractHeadingsFromArticle(
       doc.querySelector<HTMLElement>('[data-testid="primaryColumn"] article[data-testid="tweet"]') ||
       doc.querySelector<HTMLElement>('article[data-testid="tweet"]') ||
       doc.querySelector<HTMLElement>('[data-testid="twitterArticleReadView"]') ||
-      doc.querySelector<HTMLElement>('[data-testid="twitterArticleRichTextView"]')
+      doc.querySelector<HTMLElement>('[data-testid="twitterArticleRichTextView"]') ||
+      doc.querySelector<HTMLElement>('[data-app-frame] main article:has(h1):has(h2, h3)')
   }
 
   if (!target) return []

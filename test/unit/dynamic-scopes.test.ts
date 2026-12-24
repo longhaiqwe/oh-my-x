@@ -64,4 +64,29 @@ describe('dynamic feature scope routing', () => {
     wrapper.innerHTML = '<div data-testid="toolBar"><div role="tablist"></div><button data-testid="tweetButtonInline"></button></div>'
     expect(getDynamicFeatureScopes([record(wrapper.firstElementChild!)])).toContain('composer')
   })
+
+  it('skips extension counter nodes even when xf- class is not first', () => {
+    const legacyCounter = document.createElement('div')
+    legacyCounter.className = 'css-146c3p1 xf-bookmark-counter'
+    const xwebCounter = document.createElement('span')
+    xwebCounter.className = 'xf-bookmark-counter xf-bookmark-counter--xweb'
+    expect(isMutationSkippable([record(document.body, [legacyCounter])])).toBe(true)
+    expect(isMutationSkippable([record(document.body, [xwebCounter])])).toBe(true)
+  })
+
+  it('routes x-web hovercard portals and profile main updates to tweet scope', () => {
+    const portal = document.createElement('div')
+    portal.setAttribute('data-base-ui-portal', '')
+    expect(getDynamicFeatureScopes([record(document.body, [portal])])).toContain('tweet')
+
+    const prevPath = location.pathname
+    history.replaceState(null, '', '/kayshen_xu')
+    try {
+      document.body.innerHTML = '<div data-app-frame><main><div id="header"></div></main></div>'
+      const header = document.getElementById('header')!
+      expect(getDynamicFeatureScopes([record(header)])).toContain('tweet')
+    } finally {
+      history.replaceState(null, '', prevPath)
+    }
+  })
 })

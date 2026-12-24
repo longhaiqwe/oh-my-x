@@ -1,3 +1,4 @@
+import { findTweets } from '../../shared/x-dom'
 import { updateNotificationCards } from './notification-cards'
 import { runRewind } from './rewind'
 import { runFavoriteBloggersFeature } from './favorite-bloggers'
@@ -44,6 +45,7 @@ import { runViralRadar } from './viral-radar'
 import { runTweetFilter } from './tweet-filter'
 import { injectKeywordButton } from '../spam/keyword-picker'
 import { updateArticleToc } from './article-toc'
+import { updateArticleTopStats } from './article-top-stats'
 import { runQuickListFeature } from './quick-list'
 import { updateReplyAssistant } from './reply-assistant'
 import { setBookmarkCountEnabled, updateBookmarkCounters } from './bookmark-counter'
@@ -137,12 +139,11 @@ export const dynamicFeatures = {
           // 推文操作按钮（选词/名单）独立于 spam 过滤器生命周期注入：
           // dynamic observer 总是运行，即使用户关闭净化，新推文上仍会出现这些按钮。
           // injectKeywordButton 自身幂等（KW_BTN_ATTR 标记），与 scanner 内的调用不冲突。
-          document
-            .querySelectorAll<HTMLElement>('article[data-testid="tweet"]')
-            .forEach(injectKeywordButton)
+          findTweets().forEach(injectKeywordButton)
           void runViralRadar()
           void runTweetFilter()
           updateArticleToc()
+          updateArticleTopStats()
           updateReplyAssistant()
           updateBookmarkCounters()
           updateQuickInteraction()
@@ -169,6 +170,7 @@ export const dynamicFeatures = {
           updateReplyComposerVisibility()
           void updateAiRepostComposerButton().finally(() => updateReplyComposerVisibility())
           updateArticleToc()
+          updateArticleTopStats()
           updateBookmarkCounters()
         }
         if (includesScope(scopes, 'scheduled')) {

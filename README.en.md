@@ -99,7 +99,7 @@ Two switches; on means hidden. The right sidebar includes search, Who to follow,
 
 #### Navigation buttons and labels
 
-Hide any of these 10 buttons: Explore, Notifications, Chat, Grok, Premium, History, Articles, Profile, More, and X Money. Items that X moves into the More menu are hidden there too. Navigation labels can be shown never, on hover, or always.
+Hide any of these 12 buttons: Explore, Notifications, Chat, Calls, Grok, Premium, History, Creator Studio, Articles, Profile, More, and X Money, plus the extension-added Favorites and My Lists navigation entries. Items that X moves into the More menu are hidden there too. Navigation labels can be shown never, on hover, or always.
 
 Premium preserves X's native entry, whose label may vary by language, and removes duplicate entries added by the extension. The extension only attempts to add an entry when the native entry is absent and an icon is available from the page.
 
@@ -108,6 +108,10 @@ Two more buttons, Radar and Inspiration (the top posts list in Creator Studio), 
 #### Article outline
 
 On long posts, article pages, and the article editor, builds an outline from level 1 and 2 headings in a side panel. Click a heading to jump to it. It recognizes Markdown headings (`#`, `##`), Chinese numbering such as 「一、」 and 「第一章」, number prefixes such as "1." and "(1)", and paragraphs that are entirely bold.
+
+#### Article top stats bar
+
+On new X Web (`x-web`) article pages, shows replies, reposts, likes, bookmarks, views, and viral velocity badges below the title and reading time. Buttons sync with and trigger the bottom native controls while ignoring embedded quoted posts. Toggle it individually under Layout → Article top stats bar.
 
 #### Rewind
 
@@ -392,14 +396,16 @@ Click the oh-my-x icon in the browser toolbar to open the settings popup (400 pi
 
 | Tab (module) | Features |
 |------|------|
-| **Layout** (Layout & Reading) | Timeline width, right sidebar, Post button, navigation buttons and labels, article outline, open search on Latest, search filter bar, Ask Grok, AI search operators |
+| **Layout** (Layout & Reading) | Timeline width, right sidebar, Post button, navigation buttons and labels, article outline, article top stats bar, immersive translation & video subtitles, open search on Latest, search filter bar, Ask Grok, AI search operators |
 | **Filter** (Content Filter) | Spam reply filter (blocked today, hide threshold, debug mode, 9 detection rules, spam words), keyword filter and muted words, account exceptions (allowlist / blocklist), block log |
 | **Insights** (Insights) | Dashboards: Original Content Rewards, account activity, audience insights; page badges: viral radar, ratio badges, follower counts, bookmark counts |
 | **Create** (Create & Publish) | Quote my posts, image grid and ordering, mention by name, save selection to drafts, AI quote drafts, schedule overview |
 | **Engage** (Engage & Lists) | Keyboard shortcuts and bottom bar, jump to replies, like when replying, media download, non-follower marker, Favorites, X Lists |
-| **Settings** | AI service configuration (built-in presets for xAI / Grok, OpenAI, and DeepSeek, plus any OpenAI-compatible API) |
+| **Settings** | AI service configuration (built-in presets for xAI / Grok, OpenAI, DeepSeek, and Gemini, plus any OpenAI-compatible API) |
 
-**AI service**: AI search query conversion, AI quote drafts, and AI reply scoring share the Base URL, API key, and default model configured here. Quick presets are included for **xAI (Grok)** (`https://api.x.ai/v1`, recommended model `grok-4.20-non-reasoning-latest`), **OpenAI**, and **DeepSeek**; you can also edit the fields for any OpenAI-compatible endpoint. After entering your API key, click Authorize and test connection to grant host permission only for that service.
+**AI service**: AI search query conversion, AI quote drafts, AI reply scoring, and immersive translation share the Base URL, API key, and default model configured here. Quick presets are included for **xAI (Grok)** (`https://api.x.ai/v1`, recommended model `grok-4.20-non-reasoning-latest`), **OpenAI**, **DeepSeek**, and **Gemini** (`https://generativelanguage.googleapis.com/v1beta/openai`, default model `gemini-2.5-flash`); you can also edit the fields for any OpenAI-compatible endpoint. API keys and models are saved independently per provider so switching presets never overwrites another service. After entering your API key, click Authorize and test connection to grant host permission only for that service, then optionally click **Fetch models** to search and pick from the provider's model list.
+
+**Immersive translation, video subtitles, and ASR**: The X Article side-by-side studio supports a **Native language** setting (8-language detection covering Chinese Simplified/Traditional, English, Japanese, Korean, Spanish, French, and German) so the entry bar appears only on non-native articles. Bilingual video subtitles prefer native page text tracks and native WebVTT subtitle renditions inside HLS manifests before falling back to optional local audio extraction and your configured ASR service. ASR settings include a **Test connection** button using a locally generated silent WAV probe.
 
 The Filter tab has two levels: the first shows each feature's switch and status; click Settings, Manage muted words, Manage lists, or All records at the bottom right of a card to open the second level, and use the back button at the top left to return.
 

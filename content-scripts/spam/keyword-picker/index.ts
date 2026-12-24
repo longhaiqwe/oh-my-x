@@ -15,7 +15,7 @@ export function injectKeywordButton(article: HTMLElement) {
 
   const anchorBtn =
     article.querySelector<HTMLElement>('button[aria-label*="Grok" i]') ||
-    article.querySelector<HTMLElement>('button[data-testid="caret"]') ||
+    article.querySelector<HTMLElement>('button[data-testid="caret"], button:has([data-icon="icon-more"])') ||
     article.querySelector<HTMLElement>('button[aria-label="更多"]') ||
     article.querySelector<HTMLElement>('button[aria-label="More"]')
   if (!anchorBtn) return

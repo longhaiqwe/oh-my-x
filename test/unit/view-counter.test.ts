@@ -125,6 +125,46 @@ describe('view-counter 与爆款雷达/数据比例联动', () => {
     xNativeStyle.remove()
   })
 
+  it('x-web 底栏注入曝光槽位时让左侧 4 项统一均分剩余空间', () => {
+    const article = createRedesignedTweet({ viewsAttr: '41018', viewsTweetId: '2130902648710934691' })
+    document.body.appendChild(article)
+    updateViewCounters()
+
+    const css = document.getElementById('xf-view-count-styles')!.textContent!
+    expect(css).toContain('[role="group"][id$="-counts"]:has(> .xf-view-count-slot) > [data-engagement-action]')
+    expect(css).toContain('flex: 1 1 auto !important;')
+  })
+
+  it('x-web 零互动推文没有数字节点时，不采样 15px 按钮本体字号，保持 13px/16px', () => {
+    document.body.innerHTML = `
+      <div data-app-frame>
+        <div role="article" data-href="/u/status/100" data-xf-view-count="326" data-xf-view-tweet-id="100"
+             aria-labelledby="zero-counts">
+          <div id="zero-counts" role="group">
+            <div data-engagement-action="reply"><button style="font-size: 15px; line-height: 20px; color: rgb(102, 102, 102);"><svg></svg></button></div>
+            <div data-engagement-action="retweet"><button style="font-size: 15px; line-height: 20px;"><svg></svg></button></div>
+            <div data-engagement-action="like"><button style="font-size: 15px; line-height: 20px;"><svg></svg></button></div>
+          </div>
+        </div>
+      </div>`
+
+    updateViewCounters()
+    const zeroText = document.querySelector<HTMLElement>('[data-href="/u/status/100"] .xf-view-count-text')!
+    expect(zeroText.style.fontSize).toBe('13px')
+    expect(zeroText.style.lineHeight).toBe('16px')
+
+    // 页面其他推文存在 13px 数字节点时直接复用该数字节点
+    document.body.insertAdjacentHTML('beforeend', `
+      <div id="other-counts" role="group">
+        <div data-engagement-action="reply"><button style="font-size: 15px;"><span class="x-animated-count-visual" style="font-size: 13px; line-height: 16px;">1</span></button></div>
+      </div>`)
+    document.querySelector('[data-xf-view-count-slot]')?.remove()
+    updateViewCounters()
+    const zeroTextWithPeer = document.querySelector<HTMLElement>('[data-href="/u/status/100"] .xf-view-count-text')!
+    expect(zeroTextWithPeer.style.fontSize).toBe('13px')
+    expect(zeroTextWithPeer.style.lineHeight).toBe('16px')
+  })
+
   it('推文已有原生浏览量入口（如详情页主帖）时不重复注入', () => {
     const article = createRedesignedTweet({ viewsAttr: '63889', withNativeAnalytics: true })
     document.body.appendChild(article)

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { changeBookmarksButton, changeListsButton } from '../../content-scripts/options/navigation'
+import { changeBookmarksButton, changeCallsButton, changeCreatorStudioButton, changeListsButton } from '../../content-scripts/options/navigation'
 import { STATIC_NAV_ITEMS } from '../../shared/staticNavIcons'
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -33,6 +33,8 @@ describe('「更多」菜单里的导航入口', () => {
   beforeEach(() => mountNav())
   afterEach(() => {
     changeBookmarksButton('on')
+    changeCallsButton('on')
+    changeCreatorStudioButton('on')
     document.body.innerHTML = ''
   })
 
@@ -107,8 +109,23 @@ describe('「更多」菜单里的导航入口', () => {
   })
 })
 
-it('弹窗的导航栏按钮里不再提供创作者工作室', () => {
-  // X 已把它收进「更多」菜单，显隐开关没有意义
-  expect(STATIC_NAV_ITEMS.map((item) => item.label)).not.toContain('创作者工作室')
-  expect(STATIC_NAV_ITEMS).toHaveLength(12)
+it('弹窗的导航栏按钮包含呼叫、创作者工作室、收藏和我的列表（共 16 项）', () => {
+  expect(STATIC_NAV_ITEMS).toHaveLength(16)
+  expect(STATIC_NAV_ITEMS.map((item) => item.label)).toEqual(
+    expect.arrayContaining(['呼叫', '创作者工作室', '收藏', '我的列表']),
+  )
+})
+
+it('关闭呼叫或创作者工作室后，菜单里的对应项也会隐藏', async () => {
+  mountNav()
+  changeCallsButton('off')
+  changeCreatorStudioButton('off')
+  const menu = await openMoreMenu(`
+    <a role="menuitem" href="/i/calls"><span>呼叫</span></a>
+    <a role="menuitem" href="/i/jf/creators/studio"><span>创作者工作室</span></a>
+    <a role="menuitem" href="/settings"><span>设置和隐私</span></a>
+  `)
+  expect(isHidden(menu.querySelector('a[href="/i/calls"]'))).toBe(true)
+  expect(isHidden(menu.querySelector('a[href="/i/jf/creators/studio"]'))).toBe(true)
+  expect(isHidden(menu.querySelector('a[href="/settings"]'))).toBe(false)
 })

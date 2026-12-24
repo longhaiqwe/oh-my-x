@@ -39,6 +39,8 @@ export function changeRadarWidth(state: string | number | boolean = 'wide') {
   addStyles(
     'radarWidth',
     `@media only screen and (min-width: 988px) {
+      body:is([data-xf-radar="wide"], [data-xf-radar="full"]) [data-app-frame] { --x-main-column-width: ${maxWidth} !important; }
+
       /* 放开 Radar 页面外层主容器与列壳的最大宽度限制（X 原生限制为 1000px） */
       body[data-xf-radar="wide"] main[role="main"] > div,
       body[data-xf-radar="wide"] main[role="main"] > div > div,

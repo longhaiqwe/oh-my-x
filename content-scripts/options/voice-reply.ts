@@ -1,7 +1,8 @@
+import { findTweets } from '../../shared/x-dom'
 import { t, type MessageKey } from '../../shared/i18n'
 import addStyles, { stylesExist } from '../utilities/addStyles'
 import { getThemeColors } from '../utilities/colors'
-import { findComposerEditor, findComposerRoots, queryComposerElements } from '../utilities/composer-roots'
+import { findComposerEditor, findComposerRoots, findComposerToolbar, queryComposerElements } from '../utilities/composer-roots'
 import { getXFontFamily } from '../utilities/xTypography'
 import { MAX_VOICE_REPLY_MS, MIN_VOICE_REPLY_MS, startVoiceCapture, supportsVoiceCapture, type VoiceCapture } from './voice-reply-recorder'
 import styles from './voice-reply.css?inline'
@@ -51,7 +52,7 @@ function findReplyTarget(root: HTMLElement): ReplyTarget | undefined {
   const { pathname, search } = window.location
   if (!editor) return
   const dialog = root.closest('[role="dialog"]')
-  const preview = dialog ? queryComposerElements(root, 'article[data-testid="tweet"]')[0] : null
+  const preview = dialog ? findTweets(dialog).find(tweet => tweet.closest('[role="dialog"]') === dialog) : null
   if (dialog) {
     // X 的回复弹窗在编辑器前显示原帖。引用卡片在编辑器后面。
     if (pathname !== '/compose/post' || !preview || !(preview.compareDocumentPosition(editor) & Node.DOCUMENT_POSITION_FOLLOWING)) return
@@ -63,10 +64,9 @@ function findReplyTarget(root: HTMLElement): ReplyTarget | undefined {
 
 function findReply(root: HTMLElement, target = findReplyTarget(root)): ReplyContext | undefined {
   if (!target) return
-  const toolBar = queryComposerElements(root, '[data-testid="toolBar"]')[0]
-  const input = queryComposerElements(root, 'input[type="file"][data-testid="fileInput"]')[0] as HTMLInputElement | undefined
-  if (!toolBar || !input || !input.accept.split(',').some(type => ['video/mp4', 'video/*'].includes(type.trim()))) return
-  const toolbar = queryComposerElements(toolBar, '[data-testid="ScrollSnap-List"], [role="tablist"]')[0] ?? toolBar
+  const toolbar = findComposerToolbar(root)
+  const input = queryComposerElements(root, 'input[type="file"][data-testid="fileInput"], [data-composer] input[type="file"][accept*="video"]')[0] as HTMLInputElement | undefined
+  if (!toolbar || !input || !input.accept.split(',').some(type => ['video/mp4', 'video/*'].includes(type.trim()))) return
   return { ...target, toolbar, input }
 }
 

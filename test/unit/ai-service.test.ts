@@ -1,5 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { aiServiceMigrationPatch, migrateAiService, resolveAiService } from '../../shared/ai-service'
+import {
+  aiServiceHostKey,
+  aiServiceMigrationPatch,
+  aiServiceProfileKey,
+  migrateAiService,
+  parseAiServiceProfiles,
+  resolveAiService,
+  serializeAiServiceProfiles,
+  upsertAiServiceProfile,
+} from '../../shared/ai-service'
 import {
   KeyAiRepostApiKey, KeyAiRepostBaseUrl, KeyAiRepostModel, KeySpamAiModel,
   KeyAiServiceBaseUrl, KeyAiServiceApiKey, KeyAiServiceModel, defaultPreferences,
@@ -65,5 +74,48 @@ describe('shared AI service migration', () => {
     await migrateAiService()
     expect(set).toHaveBeenCalledTimes(2)
     expect(resolveAiService(stored, 'score').model).toBe('cheap-model')
+  })
+})
+
+describe('per-provider AI service profiles', () => {
+  it('normalizes profile keys by preset id or lowercase trimmed URL', () => {
+    expect(aiServiceProfileKey('https://api.openai.com/v1/')).toBe('openai')
+    expect(aiServiceProfileKey('HTTPS://GENERATIVELANGUAGE.GOOGLEAPIS.COM/v1beta/openai/')).toBe('gemini')
+    expect(aiServiceProfileKey('openai')).toBe('openai')
+    expect(aiServiceProfileKey('https://Custom.Example/v1/')).toBe('https://custom.example/v1')
+    expect(aiServiceProfileKey('   ')).toBe('')
+  })
+
+  it('extracts normalized origin host keys for cross-host detection', () => {
+    expect(aiServiceHostKey('https://api.openai.com/v1')).toBe('https://api.openai.com')
+    expect(aiServiceHostKey('http://LOCALHOST:11434/v1/')).toBe('http://localhost:11434')
+    expect(aiServiceHostKey('not a url')).toBe('')
+    expect(aiServiceHostKey('')).toBe('')
+  })
+
+  it('parses, serializes, and immutably upserts or deletes provider profiles', () => {
+    expect(parseAiServiceProfiles('bad-json')).toEqual({})
+    expect(parseAiServiceProfiles(null)).toEqual({})
+
+    const parsed = parseAiServiceProfiles(JSON.stringify({
+      'https://api.openai.com/v1/': { apiKey: ' sk-openai ', model: ' gpt-4.1 ' },
+      gemini: { apiKey: 'AIza-gem', model: 'gemini-2.5-flash' },
+      empty: { apiKey: '  ', model: '' },
+    }))
+    expect(parsed).toEqual({
+      openai: { apiKey: 'sk-openai', model: 'gpt-4.1' },
+      gemini: { apiKey: 'AIza-gem', model: 'gemini-2.5-flash' },
+    })
+
+    const updated = upsertAiServiceProfile(parsed, 'https://api.x.ai/v1', { apiKey: 'xai-1', model: 'grok-4' })
+    expect(parsed).not.toHaveProperty('xai')
+    expect(updated.xai).toEqual({ apiKey: 'xai-1', model: 'grok-4' })
+
+    const removed = upsertAiServiceProfile(updated, 'gemini', { apiKey: '  ', model: '' })
+    expect(removed).not.toHaveProperty('gemini')
+    expect(JSON.parse(serializeAiServiceProfiles(removed))).toEqual({
+      openai: { apiKey: 'sk-openai', model: 'gpt-4.1' },
+      xai: { apiKey: 'xai-1', model: 'grok-4' },
+    })
   })
 })

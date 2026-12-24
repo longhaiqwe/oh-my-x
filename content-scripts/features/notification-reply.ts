@@ -1,3 +1,5 @@
+import { MAIN_SELECTOR } from '../../shared/x-dom'
+import { COMPOSER_TEXTAREA } from '../utilities/composer-roots'
 import { getNotificationAccount } from './notification-parser'
 
 const KEY = 'xf.notificationReplyTarget'
@@ -24,8 +26,8 @@ function focusReply() {
     return
   }
   if (!owner) return
-  const primary = document.querySelector('[data-testid="primaryColumn"]')
-  const editor = [...(primary?.querySelectorAll<HTMLElement>('[data-testid="tweetTextarea_0"][contenteditable="true"], [data-testid="inlineReplyComposer"] [contenteditable="true"]') || [])]
+  const primary = document.querySelector(MAIN_SELECTOR)
+  const editor = [...(primary?.querySelectorAll<HTMLElement>(`[data-testid="tweetTextarea_0"][contenteditable="true"], [data-testid="inlineReplyComposer"] [contenteditable="true"], ${COMPOSER_TEXTAREA}`) || [])]
     .find(el => !el.closest('[role="dialog"], [data-xf-notification-hidden], [aria-hidden="true"]') && el.getClientRects().length > 0)
   if (!editor) return
   // 使用帖子页现有输入框，保留 oh-my-x 在该编辑器上注入的所有增强。

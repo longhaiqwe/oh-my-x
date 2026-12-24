@@ -1,3 +1,5 @@
+import { findTweets, TWEET_SELECTOR } from '../../shared/x-dom'
+import { extractTweetId } from '../../shared/parse-tweet'
 import { getLocale, t } from '../../shared/i18n'
 import { getStorage } from '../utilities/storage'
 import {
@@ -30,9 +32,12 @@ import {
   findOwnActionGroup,
   getCachedTweetViews,
 } from './view-counter'
+import {
+  clearArticleTopStatsViralBadges,
+  setArticleTopStatsViralBadge,
+} from './article-top-stats'
 
-const TWEET_SELECTOR = 'article[data-testid="tweet"]'
-const ARTICLE_READER_SELECTOR = '[data-testid="twitterArticleReadView"]'
+const ARTICLE_READER_SELECTOR = '[data-testid="twitterArticleReadView"], article:has([data-article-part="body"])'
 const METRIC_BADGE_SELECTOR = '[data-xf-viral-badge], .xf-stat-ratio-badge'
 
 let observedArticleAnalytics: HTMLElement | null = null
@@ -155,7 +160,9 @@ export function ensureViralRadarStyles() {
       animation: xf-badge-pulse 2s infinite ease-in-out;
     }
 
-    :is(html[style*="color-scheme: dark"],
+    :is(html[data-theme="dark"],
+        html[data-theme="dim"],
+        html[style*="color-scheme: dark"],
         body[style*="background-color: rgb(0, 0, 0)"],
         body[style*="background-color: rgb(21, 32, 43)"]) .x-focus-velocity-badge--article {
       color: var(--xf-velocity-dark-text);
@@ -181,12 +188,23 @@ export function ensureViralRadarStyles() {
       flex: 1 0 auto;
       min-width: fit-content;
     }
+
+    [role="group"][id$="-counts"]:has(> .xf-viral-standalone-slot) > [data-engagement-action],
+    [role="group"][id$="-counts"] > .xf-viral-standalone-slot {
+      flex: 1 1 auto !important;
+      min-width: auto !important;
+    }
+
+    [role="group"][id$="-counts"] > .xf-viral-standalone-slot {
+      padding-left: 10px;
+    }
   `
   document.head.appendChild(styleEl)
 }
 
 export function cleanupViralRadar() {
   observeArticleAnalytics(null)
+  clearArticleTopStatsViralBadges()
   document.querySelectorAll('[data-xf-viral-badge]').forEach((el) => el.remove())
   document.querySelectorAll('[data-xf-viral-slot]').forEach((el) => el.remove())
   document.querySelectorAll('[data-xf-viral-highlight]').forEach((el) => {
@@ -206,6 +224,8 @@ export function cleanupViralRadar() {
 function getTweetKey(article: HTMLElement): string {
   const ownerId = getTweetViewOwnerIds(article)[0]
   if (ownerId) return ownerId
+  const id = extractTweetId(article)
+  if (id) return id
   const link = article.querySelector<HTMLAnchorElement>('a[href*="/status/"]')
   if (link) {
     const matched = link.getAttribute('href')?.match(/\/status\/(\d+)/)
@@ -259,13 +279,23 @@ export async function runViralRadar(force = false) {
   const highlightStyle = parseViralHighlightStyle(data)
 
   const statusId = window.location.pathname.match(/\/status\/(\d+)/)?.[1]
-  const reader = statusId ? document.querySelector<HTMLElement>(ARTICLE_READER_SELECTOR) : null
-  const readerTweet = reader?.closest<HTMLElement>(TWEET_SELECTOR) ?? reader
-  const readerAnalytics = readerTweet
-    ? readerTweet.querySelector<HTMLElement>(`a[href$="/status/${statusId}/analytics"]:not([data-testid="twitterArticleRichTextView"] *)`)
+  const reader = document.querySelector<HTMLElement>(ARTICLE_READER_SELECTOR)
+  const readerTweet: HTMLElement | null = reader
+    ? (reader.closest<HTMLElement>(TWEET_SELECTOR) ?? reader)
     : null
+  const readerAnalytics = readerTweet
+    ? (statusId
+        ? readerTweet.querySelector<HTMLElement>(`a[href$="/status/${statusId}/analytics"]:not([data-testid="twitterArticleRichTextView"] *):not([data-article-part="body"] *):not(.xf-article-top-stats *)`)
+        : Array.from(readerTweet.querySelectorAll<HTMLElement>('a[href*="/analytics"]')).find(
+            (a) =>
+              !a.hasAttribute('data-xf-view-count-link') &&
+              !a.closest('[data-testid="twitterArticleRichTextView"], [data-article-part="body"], .xf-article-top-stats'),
+          ) ?? null)
+    : null
+  const resolvedReaderStatusId =
+    statusId || readerAnalytics?.getAttribute('href')?.match(/\/status\/(\d+)/)?.[1]
   observeArticleAnalytics(readerAnalytics)
-  const articles = Array.from(document.querySelectorAll<HTMLElement>(TWEET_SELECTOR))
+  const articles = findTweets()
   if (readerTweet && !articles.includes(readerTweet)) articles.unshift(readerTweet)
   if (!articles.length) return
 
@@ -273,7 +303,7 @@ export async function runViralRadar(force = false) {
   const mainTweetIndex = readerTweet
     ? articles.indexOf(readerTweet)
     : statusId
-      ? Math.max(0, articles.findIndex((art) => art.querySelector(`a[href*="/status/${statusId}"]`)))
+      ? Math.max(0, articles.findIndex((art) => extractTweetId(art) === statusId))
       : -1
 
   let commentCounter = 0
@@ -294,7 +324,7 @@ export async function runViralRadar(force = false) {
     }
 
     // 长文只使用当前主帖的浏览量入口，避免拿正文里的引用帖来算流速。
-    const articleStatusId = article === readerTweet ? statusId : undefined
+    const articleStatusId = article === readerTweet ? resolvedReaderStatusId : undefined
     if (articleStatusId && !readerAnalytics) return
     const analytics = articleStatusId ? readerAnalytics : null
     const baseKey = articleStatusId ? `article:${articleStatusId}` : getTweetKey(article)
@@ -304,6 +334,7 @@ export async function runViralRadar(force = false) {
     const publishTime = extractTweetPublishTime(article, articleStatusId)
 
     if (views === null || publishTime === null || (articleStatusId && publishTime > now)) {
+      if (articleStatusId) setArticleTopStatsViralBadge(article, null)
       const prevBaseKey = article.dataset.xfViralKey?.split('|', 1)[0]
       if (baseKey && prevBaseKey && prevBaseKey !== baseKey) {
         ;(analytics ?? article).querySelector<HTMLElement>('[data-xf-viral-badge="1"]')?.remove()
@@ -350,6 +381,7 @@ export async function runViralRadar(force = false) {
     const standaloneSlot = article.querySelector<HTMLElement>('[data-xf-viral-slot="1"]')
 
     if (!shouldShowBadge) {
+      if (articleStatusId) setArticleTopStatsViralBadge(article, null)
       if (badgeContainer) badgeContainer.remove()
       if (standaloneSlot) standaloneSlot.remove()
       // 即使不展示徽章也标记为已处理：该推文的「不展示」结论同样无需每轮重算
@@ -380,7 +412,7 @@ export async function runViralRadar(force = false) {
     const analyticsBtn =
       analytics ||
       countsGroup?.querySelector<HTMLElement>('a[href*="/analytics"], [data-xf-view-count-link="1"]') ||
-      article.querySelector<HTMLElement>('a[href*="/analytics"]:not([data-testid="twitterArticleRichTextView"] *)')
+      article.querySelector<HTMLElement>('a[href*="/analytics"]:not([data-testid="twitterArticleRichTextView"] *):not([data-article-part="body"] *):not(.xf-article-top-stats *)')
 
     if (analyticsBtn) {
       if (standaloneSlot) standaloneSlot.remove()
@@ -424,6 +456,7 @@ export async function runViralRadar(force = false) {
       }
     } else {
       // 该推文没有挂载位置：清理残留徽章后跳过，避免错位
+      if (articleStatusId) setArticleTopStatsViralBadge(article, null)
       badgeContainer.remove()
       if (standaloneSlot) standaloneSlot.remove()
       if (statePrefix) article.dataset.xfViralKey = `${statePrefix}|0`
@@ -434,6 +467,7 @@ export async function runViralRadar(force = false) {
     const title = t('viralPage.title', { views: views.toLocaleString(getLocale()), label: labelText })
     if (badgeContainer.title !== title) badgeContainer.title = title
     if (badgeContainer.textContent !== labelText) badgeContainer.textContent = labelText
+    if (articleStatusId) setArticleTopStatsViralBadge(article, { level, label: labelText, title })
 
     // 标记该推文已处理（携带身份与曝光状态 key），后续轮询命中即跳过，除非数据或开关变化
     if (statePrefix) article.dataset.xfViralKey = `${statePrefix}|1`

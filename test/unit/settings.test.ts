@@ -9,6 +9,8 @@ import {
   KeyNavigationWidth,
   KeySpamThreshold,
   KeyRadarWidth,
+  KeyTranslateTargetLang,
+  KeyTranslateNativeLang,
   defaultPreferences,
 } from '../../storage-keys'
 import { parseViralShowLevels, normalizeSettings } from '../../shared/settings'
@@ -115,6 +117,18 @@ describe('normalizeSettings numeric constraints', () => {
     expect(normalizeSettings({ [KeyRadarWidth]: 'invalid_mode' })[KeyRadarWidth]).toBe(
       defaultPreferences[KeyRadarWidth],
     )
+  })
+
+  it('normalizes KeyTranslateTargetLang (including es/fr/de) and KeyTranslateNativeLang', () => {
+    for (const lang of ['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de'] as const) {
+      expect(normalizeSettings({ [KeyTranslateTargetLang]: lang })[KeyTranslateTargetLang]).toBe(lang)
+      expect(normalizeSettings({ [KeyTranslateNativeLang]: lang })[KeyTranslateNativeLang]).toBe(lang)
+    }
+    expect(normalizeSettings({ [KeyTranslateNativeLang]: 'auto' })[KeyTranslateNativeLang]).toBe('auto')
+    expect(normalizeSettings({ [KeyTranslateTargetLang]: 'pt' })[KeyTranslateTargetLang]).toBe(
+      defaultPreferences[KeyTranslateTargetLang],
+    )
+    expect(normalizeSettings({ [KeyTranslateNativeLang]: 'invalid' })[KeyTranslateNativeLang]).toBe('auto')
   })
 })
 

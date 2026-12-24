@@ -1,10 +1,12 @@
 import type {
+  ASRProvider,
   PublicTranslateConfig,
   SubtitleCacheMetadata,
   SubtitleCacheRecord,
   SubtitleItem,
   XArticleDraftRecord,
 } from './types'
+import type { AsrTestResult } from './transcription-api'
 import {
   defaultTranslateSendMessage,
   TRANSLATE_MSG,
@@ -106,12 +108,24 @@ export class TranslateExtensionClient {
   static async translateBatchText(
     texts: string[],
     skipCache: boolean = false,
-    sendMessage: TranslateMessageSender = defaultTranslateSendMessage,
+    optionsOrSender:
+      | { targetLang?: string; sendMessage?: TranslateMessageSender }
+      | TranslateMessageSender = defaultTranslateSendMessage,
   ): Promise<{ translations: string[] }> {
+    const sendMessage = typeof optionsOrSender === 'function'
+      ? optionsOrSender
+      : (optionsOrSender?.sendMessage ?? defaultTranslateSendMessage)
+    const targetLang = typeof optionsOrSender === 'function'
+      ? undefined
+      : optionsOrSender?.targetLang
     const response = requireSuccessfulResponse(
       await sendMessage({
         type: TRANSLATE_MSG.TRANSLATE_BATCH_TEXT,
-        payload: { texts, skipCache },
+        payload: {
+          texts,
+          skipCache,
+          ...(targetLang ? { targetLang } : {}),
+        },
       }),
       '批量翻译失败',
     )
@@ -141,6 +155,30 @@ export class TranslateExtensionClient {
     return {
       translation: data?.translation || '',
       model: data?.model || '',
+    }
+  }
+
+  static async testAsrConnection(
+    asrConfig?: {
+      provider: ASRProvider
+      apiKey: string
+      apiHost: string
+      model: string
+    },
+    sendMessage: TranslateMessageSender = defaultTranslateSendMessage,
+  ): Promise<AsrTestResult> {
+    const response = requireSuccessfulResponse(
+      await sendMessage({
+        type: TRANSLATE_MSG.TEST_ASR,
+        ...(asrConfig ? { payload: { asrConfig } } : {}),
+      }),
+      '语音识别连接测试失败',
+    )
+    const data = response.data as Partial<AsrTestResult> | undefined
+    return {
+      provider: data?.provider || asrConfig?.provider || 'groq',
+      model: data?.model || asrConfig?.model || '',
+      durationMs: typeof data?.durationMs === 'number' ? data.durationMs : 0,
     }
   }
 

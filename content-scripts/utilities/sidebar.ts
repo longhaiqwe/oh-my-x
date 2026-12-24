@@ -7,12 +7,14 @@ interface SidebarButtonOptions {
 }
 
 export function addSidebarButton({ name, href, userHref, onClick, svgAsset }: SidebarButtonOptions) {
+  const nav = document.querySelector('header[role="banner"] nav[role="navigation"], [data-app-frame-nav] nav, nav[role="navigation"]')
+  if (!nav) return
   const existingElements = [
-    ...document.querySelectorAll(`nav[role="navigation"] > [aria-label="${name}"]`),
-    ...document.querySelectorAll(`nav[role="navigation"] > [aria-label="${name.toLowerCase()}"]`),
+    ...nav.querySelectorAll(`:scope > [aria-label="${name}"]`),
+    ...nav.querySelectorAll(`:scope > [aria-label="${name.toLowerCase()}"]`),
   ]
 
-  const profileNode = document.querySelector('nav[role="navigation"] > a[role="link"][data-testid="AppTabBar_Profile_Link"]')
+  const profileNode = nav.querySelector('a[data-testid="AppTabBar_Profile_Link"], a:has([data-icon="icon-person"])')
   if (!profileNode) return
 
   if (existingElements.length > 1) {
@@ -63,9 +65,14 @@ function createNewElement({ profileNode, name, href, userHref, onClick, svgAsset
     newNode.setAttribute('aria-label', name)
     newNode.removeAttribute('data-testid')
     newNode.classList.add('xf-sidebar-button')
-    const inner = newNode.firstChild?.firstChild?.firstChild as HTMLElement | null
-    if (inner) inner.innerHTML = svgAsset
-    const label = newNode.firstChild?.lastChild?.firstChild
+    if (profileNode.closest('[data-app-frame-nav]')) {
+      const icon = newNode.querySelector('svg')
+      if (icon) icon.outerHTML = svgAsset
+    } else {
+      const inner = newNode.firstChild?.firstChild?.firstChild as HTMLElement | null
+      if (inner) inner.innerHTML = svgAsset
+    }
+    const label = newNode.querySelector('[data-label]') || newNode.firstChild?.lastChild?.firstChild
     if (label) label.textContent = name
 
   return newNode

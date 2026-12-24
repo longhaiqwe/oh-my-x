@@ -121,7 +121,7 @@ export function isEligibleParagraphElement(element: HTMLElement): boolean {
 
   if (element.parentElement?.closest(TRANSLATION_BLOCK_SELECTOR)) return false
   if (element.parentElement?.closest('h1, h2, h3, h4, h5, h6')) return false
-  if (element.closest('code, kbd, samp, script, style, nav, header, footer, button, [contenteditable="true"], [role="textbox"], [aria-hidden="true"], .dualfeed-inline-translation, .immersive-paragraph-container, .x-immersive-tweet-container, .dualfeed-article-entry, .dualfeed-article-studio, .xf-toc-container, .xf-jump-replies-btn')) return false
+  if (element.closest('code, kbd, samp, script, style, nav, header, footer, button, [data-app-frame-nav], [data-page-header], [data-app-frame] aside, [role="tablist"], [role="menu"], [contenteditable="true"], [role="textbox"], [aria-hidden="true"], .dualfeed-inline-translation, .immersive-paragraph-container, .x-immersive-tweet-container, .dualfeed-article-entry, .dualfeed-article-studio, .xf-toc-container, .xf-jump-replies-btn')) return false
   const isTranslationBlock = element.matches(TRANSLATION_BLOCK_SELECTOR)
 
   if (EXCLUDED_TAGS.has(tag) && !(tag === 'PRE' && isTranslationBlock)) {

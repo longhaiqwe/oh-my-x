@@ -91,7 +91,7 @@ export function startAudience() {
       return
     }
     const tabs = document.querySelector(
-      '[data-testid="primaryColumn"] [role="tablist"]',
+      '[data-testid="primaryColumn"] [role="tablist"], [data-app-frame] main [role="tablist"]',
     )
     if (!tabs) return
     // X clips the tab list inside ScrollSnap-SwipeableList. Mount below the

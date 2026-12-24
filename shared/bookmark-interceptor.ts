@@ -1,3 +1,4 @@
+import { closestTweet } from './x-dom'
 /**
  * 推文/长文书签指标拦截与解析核心纯逻辑（供 MAIN world 拦截器与 isolated world/单测复用）
  */
@@ -240,11 +241,14 @@ export function getBookmarkOwnerIds(btn: Element, pathname?: string): string[] {
   const ids: string[] = []
   const container =
     btn.closest(TWEET_SELECTOR) ||
-    btn.closest('article') ||
+    closestTweet(btn) || btn.closest('article') ||
     btn.closest(ARTICLE_READER_SELECTOR)
 
   const articleId = pathname?.match(ARTICLE_PATH_RE)?.[1]
   if (articleId && isArticleBookmarkButton(btn)) ids.push(articleId)
+
+  const canonicalMatch = container?.getAttribute('data-href')?.match(STATUS_OR_ARTICLE_ID_RE)
+  if (canonicalMatch && !ids.includes(canonicalMatch[1])) ids.push(canonicalMatch[1])
 
   const belongsToContainer = (el: Element) => {
     if (!container) return true

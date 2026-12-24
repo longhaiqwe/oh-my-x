@@ -1,5 +1,11 @@
+import { extractTweetId, extractTweetTime } from '../../shared/parse-tweet'
+import { getTweetSection, MAIN_SELECTOR, TWEET_SELECTOR, X_WEB_FRAME } from '../../shared/x-dom'
 import { notificationFingerprint, type NotificationActor, type NotificationEntry, type NotificationKind } from '../../shared/notification-cards'
-import { normalizeOwnPostThumbnail } from '../../shared/own-posts'
+import { getOwnHandle, normalizeOwnPostThumbnail } from '../../shared/own-posts'
+
+const LEGACY_NOTIFICATION_ROW = 'article[data-testid="notification"], article[data-testid="tweet"]'
+const WEB_NOTIFICATION_ROW = 'article:not([role="none"]), [role="article"]'
+export const NOTIFICATION_ROW = `${LEGACY_NOTIFICATION_ROW}, [data-app-frame] main article:not([role="none"]), [data-app-frame] main [role="article"]`
 
 function handleFromLink(link: HTMLAnchorElement): string | null {
   try {
@@ -28,18 +34,23 @@ function getActor(article: Element, link: HTMLAnchorElement): NotificationActor 
 
 /** 仅使用真实页面 DOM；不访问 React 私有状态，也不复制原生交互节点。 */
 export function parseNotificationArticle(article: Element): NotificationEntry | null {
-  const isTweet = article.getAttribute('data-testid') === 'tweet'
+  const modern = Boolean(article.closest(X_WEB_FRAME))
+  const isTweet = article.getAttribute('data-testid') === 'tweet' || (modern && article.matches(TWEET_SELECTOR))
   const time = article.querySelector('time[datetime]')
-  const timestamp = Date.parse(time?.getAttribute('datetime') || '') || 0
-  const text = cleanText(article.querySelector('[data-testid="tweetText"]'))
+  const semanticTime = modern ? getTweetSection(article, 'time') : null
+  const postId = modern && isTweet && article instanceof HTMLElement ? extractTweetId(article) : null
+  const timestamp = Date.parse(time?.getAttribute('datetime') || '') ||
+    (modern && isTweet && article instanceof HTMLElement ? extractTweetTime(article) : null) || 0
+  const text = cleanText((modern ? getTweetSection(article, 'text') : null) || article.querySelector('[data-testid="tweetText"]'))
   let actors: NotificationActor[] = [], summary = '', url = '', kind: NotificationKind = 'other'
   if (isTweet) {
-    const name = article.querySelector('[data-testid="User-Name"], [data-testid="UserName"]')
+    const name = (modern ? getTweetSection(article, 'author') : null) || article.querySelector('[data-testid="User-Name"], [data-testid="UserName"]')
     const link = name?.querySelector<HTMLAnchorElement>('a[href]')
     const actor = link && getActor(article, link)
     if (!actor) return null
     actors = [actor]
-    const status = time?.closest('a')?.getAttribute('href') || ''
+    const status = article.getAttribute('data-href') || time?.closest('a')?.getAttribute('href') ||
+      semanticTime?.closest('a')?.getAttribute('href') || (postId ? `/${actor.handle}/status/${postId}` : '')
     let postUrl: URL
     try { postUrl = new URL(status, location.origin) } catch { return null }
     if (!['x.com', 'twitter.com', 'mobile.twitter.com'].includes(postUrl.hostname)) return null
@@ -48,7 +59,7 @@ export function parseNotificationArticle(article: Element): NotificationEntry | 
     url = `https://x.com/${match[1]}/status/${match[2]}`
     kind = 'reply' // UI 称“回复 / 提及”，不把所有通知里的帖子断定为直接回复。
   } else {
-    let header: Element | null = time?.parentElement || null
+    let header: Element | null = time?.parentElement || semanticTime?.parentElement || article.querySelector('header')
     while (header && header !== article && !header.querySelector('a[href]')) header = header.parentElement
     if (!header || header === article) {
       // 没有时间/标题的占位节点不入库，避免误记为互动。
@@ -91,8 +102,7 @@ export function getNotificationAccount(): string | null {
     const id = raw && decodeURIComponent(raw).replace(/"/g, '').match(/^u=(\d+)$/)?.[1]
     if (id) return `uid:${id}`
   } catch {}
-  const link = document.querySelector<HTMLAnchorElement>('a[data-testid="AppTabBar_Profile_Link"]')
-  const handle = link && handleFromLink(link)
+  const handle = getOwnHandle()
   return handle ? `handle:${handle.toLowerCase()}` : null
 }
 
@@ -100,5 +110,21 @@ export function findNotificationTimeline(): HTMLElement | null {
   const primary = document.querySelector('[data-testid="primaryColumn"]')
   const article = primary?.querySelector('article[data-testid="notification"], article[data-testid="tweet"]')
   const cell = article?.closest('[data-testid="cellInnerDiv"]')
-  return cell?.parentElement || null
+  if (cell?.parentElement) return cell.parentElement
+  const main = document.querySelector(MAIN_SELECTOR)
+  if (!main?.closest('[data-app-frame]')) return null
+  const candidates = main.querySelectorAll<HTMLElement>('[role="feed"], [role="list"], section')
+  return [...candidates].find(candidate =>
+    !candidate.closest(WEB_NOTIFICATION_ROW) && !candidate.querySelector('[role="tablist"], [data-page-header]') &&
+    notificationRows(candidate).some(row => parseNotificationArticle(row)),
+  ) || null
+}
+
+export function notificationRows(timeline: ParentNode): HTMLElement[] {
+  if (timeline instanceof Element && !timeline.closest(X_WEB_FRAME)) {
+    return [...timeline.querySelectorAll<HTMLElement>(LEGACY_NOTIFICATION_ROW)]
+  }
+  return [...timeline.querySelectorAll<HTMLElement>(WEB_NOTIFICATION_ROW)].filter(row =>
+    !row.parentElement?.closest(WEB_NOTIFICATION_ROW),
+  )
 }

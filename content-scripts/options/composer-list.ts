@@ -1,14 +1,20 @@
+import { COMPOSER_TEXTAREA, writeComposerTextarea } from '../utilities/composer-roots'
 import { t, type MessageKey } from '../../shared/i18n'
 import { BULLET_LIST_ICON, NUMBERED_LIST_ICON } from '../../shared/composer-icons'
 import { COMPOSER_FORMATS, planComposerFormat, mapFormatPoint, type ComposerFormat, type SelectedBlock } from '../../shared/composer-formatting'
 
 const EDITOR = '[data-testid^="tweetTextarea"][contenteditable="true"]'
-type SelectionTarget = { editor: HTMLElement; range: Range }
+type TextareaSelection = { editor: HTMLTextAreaElement; start: number; end: number }
+type SelectionTarget = { editor: HTMLElement; range: Range } | TextareaSelection
 let saved: SelectionTarget | null = null
 let busy = false
 let composing = false
 
 function readSelection(): SelectionTarget | null {
+  const active = document.activeElement
+  if (active instanceof HTMLTextAreaElement && active.matches(COMPOSER_TEXTAREA)) {
+    return { editor: active, start: active.selectionStart, end: active.selectionEnd }
+  }
   const selection = window.getSelection()
   if (!selection?.rangeCount) return null
   const range = selection.getRangeAt(0)
@@ -58,7 +64,9 @@ function editText(editor: HTMLElement, text: string): boolean {
   }
 }
 
-function selectedBlocks({ editor, range }: SelectionTarget): SelectedBlock[] {
+function selectedBlocks(target: SelectionTarget): SelectedBlock[] {
+  if ('start' in target) return [{ block: 0, text: target.editor.value, start: target.start, end: target.end }]
+  const { editor, range } = target
   if (!editor.isConnected || !editor.contains(range.commonAncestorContainer)) return []
   const result: SelectedBlock[] = []
   blocksOf(editor).forEach((block, index) => {
@@ -81,6 +89,17 @@ function selectedBlocks({ editor, range }: SelectionTarget): SelectedBlock[] {
 export const toggleBulletsInSelection = (target: SelectionTarget) => toggleComposerFormat(target, 'bullet')
 
 export async function toggleComposerFormat(target: SelectionTarget, format: ComposerFormat): Promise<boolean> {
+  if ('start' in target) {
+    const plan = planComposerFormat(selectedBlocks(target), format)
+    if (busy || composing || !plan?.available) return false
+    let value = target.editor.value
+    for (const edit of [...plan.edits].reverse()) {
+      value = value.slice(0, edit.start) + edit.text + value.slice(edit.end)
+    }
+    return writeComposerTextarea(target.editor, value,
+      mapFormatPoint(plan.start, plan.edits, 'start').offset,
+      mapFormatPoint(plan.end, plan.edits, 'end').offset)
+  }
   const { editor, range } = target
   if (busy || composing || !editor.isConnected || !editor.contains(range.commonAncestorContainer)) return false
   const plan = planComposerFormat(selectedBlocks(target), format)
@@ -239,11 +258,11 @@ export function initComposerLists(): () => void {
       saved = target
       for (const button of document.querySelectorAll<HTMLButtonElement>('[data-xf-composer-format]')) {
         // 底部按钮只反映其所属编辑器；原生浮层反映当前选区。
-        const root = button.closest('[data-xf-inline-composer], [role="dialog"]')
+        const root = button.closest('[data-composer], [data-xf-inline-composer], [role="dialog"]')
         updateFormatButton(button, target && (!root || root.contains(target.editor)) ? target : null)
       }
     }
-    if (!target || target.range.collapsed || composing || !target.editor.isConnected) { hide(); return }
+    if (!target || !('range' in target) || target.range.collapsed || composing || !target.editor.isConnected) { hide(); return }
     const active = document.activeElement
     if (!target.editor.contains(active) && ![...attached.keys()].some(root => root.contains(active))) { hide(); return }
     const templates = nativeFormattingButtons()
@@ -276,6 +295,8 @@ export function initComposerLists(): () => void {
   const endComposition = () => { composing = false; update() }
   const dismiss = (event: KeyboardEvent) => { if (event.key === 'Escape') hide() }
   document.addEventListener('selectionchange', update)
+  document.addEventListener('input', update)
+  document.addEventListener('focusin', update)
   document.addEventListener('compositionstart', startComposition)
   document.addEventListener('compositionend', endComposition)
   document.addEventListener('keydown', dismiss)
@@ -291,6 +312,8 @@ export function initComposerLists(): () => void {
     saved = null
     composing = false
     document.removeEventListener('selectionchange', update)
+    document.removeEventListener('input', update)
+    document.removeEventListener('focusin', update)
     document.removeEventListener('compositionstart', startComposition)
     document.removeEventListener('compositionend', endComposition)
     document.removeEventListener('keydown', dismiss)

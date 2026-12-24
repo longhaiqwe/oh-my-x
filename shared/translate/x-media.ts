@@ -1,3 +1,5 @@
+import { extractTweetId } from '../parse-tweet'
+import { closestTweet } from '../x-dom'
 interface XVideoVariant {
   bitrate?: number
   content_type?: string
@@ -60,8 +62,9 @@ export function findTweetIdForVideo(video: HTMLVideoElement): string | null {
     if (linkedId) return linkedId
   }
 
-  const article = video.closest('article')
-  return article ? findTweetIdFromUrls(statusUrls(article)) : null
+  const tweet = closestTweet(video)
+  const article = tweet || video.closest('article')
+  return (tweet && extractTweetId(tweet)) || (article ? findTweetIdFromUrls(statusUrls(article)) : null)
 }
 
 function directVideoFromMedia(details: XMediaDetail[] = []): XVideoMedia | null {

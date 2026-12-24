@@ -6,10 +6,15 @@ import {
   isMasterPlaylist,
   parseAudioRenditions,
   parseMediaPlaylist,
+  parseSubtitleRenditions,
+  parseWebVtt,
   selectAudioRendition,
   selectLowestBitrateVariant,
+  selectSubtitleRendition,
 } from '../../shared/translate/hls'
+import { prepareSubtitlesWithoutPlayback } from '../../shared/translate/media-pipeline'
 import {
+  extractVideoMediaId,
   findDirectMediaUrl,
   findManifestUrlInResourceUrls,
   findManifestUrlInText,
@@ -133,6 +138,200 @@ describe('x-media、video-sites 与 media-probe', () => {
       kind: 'hls',
       origin: 'site-adapter',
     })
+  })
+
+  it('优先使用视频自身的 data-xf-hls-url，按 mediaId 严格匹配清单并拒绝视频轨与字幕轨', async () => {
+    resetObservedManifestsForTest()
+
+    const directVideo = document.createElement('video')
+    directVideo.setAttribute(
+      'data-xf-hls-url',
+      'https://video.twimg.com/amplify_video/2135551728141434881/pl/master.m3u8?tag=29',
+    )
+    expect(extractVideoMediaId(directVideo)).toBe('2135551728141434881')
+
+    const directResult = await probeMediaManifest({
+      video: directVideo,
+      pageUrl: 'https://x.com/ItsAllPoliticss/status/2135551852569579804',
+      pageHtml: '"https://video.twimg.com/amplify_video/999999/pl/master.m3u8"',
+    })
+    expect(directResult).toEqual({
+      url: 'https://video.twimg.com/amplify_video/2135551728141434881/pl/master.m3u8?tag=29',
+      kind: 'hls',
+      origin: 'site-adapter',
+    })
+
+    const article = document.createElement('article')
+    const thumbVideo = document.createElement('video')
+    thumbVideo.poster = 'https://pbs.twimg.com/amplify_video_thumb/111222333/img/thumb.jpg'
+    article.appendChild(thumbVideo)
+    expect(extractVideoMediaId(thumbVideo)).toBe('111222333')
+
+    const mismatched = await probeMediaManifest({
+      video: thumbVideo,
+      pageUrl: 'https://x.com/u/status/1',
+      pageHtml: [
+        '"https://video.twimg.com/amplify_video/444555666/pl/master.m3u8"',
+        '"https://video.twimg.com/amplify_video/111222333/pl/avc1/720x1280/video.m3u8"',
+        '"https://video.twimg.com/amplify_video/111222333/pl/s0/sub.m3u8"',
+      ].join('\n'),
+    })
+    expect(mismatched).toBeNull()
+
+    const matched = await probeMediaManifest({
+      video: thumbVideo,
+      pageUrl: 'https://x.com/u/status/1',
+      pageHtml: [
+        '"https://video.twimg.com/amplify_video/444555666/pl/master.m3u8"',
+        '"https://video.twimg.com/amplify_video/111222333/pl/avc1/720x1280/video.m3u8"',
+        '"https://video.twimg.com/amplify_video/111222333/pl/KzRV7IwZP.m3u8?tag=29"',
+      ].join('\n'),
+    })
+    expect(matched?.url).toBe('https://video.twimg.com/amplify_video/111222333/pl/KzRV7IwZP.m3u8?tag=29')
+  })
+
+  it('解析 X 原生 HLS WebVTT 字幕轨并在离线管线中直接返回 hls-subtitles 而不调用 ASR', async () => {
+    const masterUrl = 'https://video.twimg.com/amplify_video/2135551728141434881/pl/KzRV7IwZP.m3u8?tag=29'
+    const master = [
+      '#EXTM3U',
+      '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="en (auto-generated)",DEFAULT=NO,FORCED=NO,URI="/amplify_video/2135551728141434881/pl/s0/sub.m3u8",LANGUAGE="en",AUTOSELECT=YES',
+      '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="ja",DEFAULT=NO,FORCED=NO,URI="/amplify_video/2135551728141434881/pl/s1/ja.m3u8",LANGUAGE="ja",AUTOSELECT=NO',
+      '#EXT-X-STREAM-INF:BANDWIDTH=900000,SUBTITLES="subs"',
+      '/amplify_video/2135551728141434881/pl/avc1/480x852/video.m3u8',
+    ].join('\n')
+
+    const renditions = parseSubtitleRenditions(master, masterUrl)
+    expect(renditions).toHaveLength(2)
+    expect(selectSubtitleRendition(renditions, 'auto')?.language).toBe('en')
+    expect(selectSubtitleRendition(renditions, 'ja')?.language).toBe('ja')
+
+    const subPlaylist = [
+      '#EXTM3U',
+      '#EXTINF:138.3,',
+      'https://video.twimg.com/subtitles/amplify_video/2135551728141434881/0/cap.vtt',
+    ].join('\n')
+    const vtt = [
+      'WEBVTT',
+      '',
+      'NOTE metadata',
+      '',
+      '00:00.120 --> 00:02.450',
+      '<X-word-ms ms="120" index="0" character_ranges="0-9">political</X-word-ms> <X-word-ms ms="500">baddies &amp; friends</X-word-ms>',
+      '',
+      '00:00:03.000 --> 00:00:04.200',
+      '..',
+    ].join('\n')
+
+    const parsed = parseWebVtt(vtt, 'tweet_1')
+    expect(parsed).toEqual([
+      { id: 'tweet_1_vtt_0', start: 0.12, end: 2.45, text: 'political baddies & friends' },
+    ])
+
+    const video = document.createElement('video')
+    video.setAttribute('data-xf-hls-url', masterUrl)
+    const transcribe = vi.fn()
+    const fetcher = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === masterUrl) return new Response(master, { status: 200 })
+      if (url.includes('/pl/s0/sub.m3u8')) return new Response(subPlaylist, { status: 200 })
+      if (url.includes('.vtt')) return new Response(vtt, { status: 200 })
+      return new Response('', { status: 404 })
+    }) as unknown as typeof fetch
+
+    const result = await prepareSubtitlesWithoutPlayback({
+      video,
+      videoId: 'tweet_1',
+      pageUrl: 'https://x.com/ItsAllPoliticss/status/2135551852569579804',
+      pageHtml: '',
+      config: makePublicConfig({ sourceLang: 'auto' }),
+      transcribe,
+      onProgress: vi.fn(),
+      fetcher,
+    })
+
+    expect(result).toEqual({
+      origin: 'hls-subtitles',
+      items: parsed,
+    })
+    expect(transcribe).not.toHaveBeenCalled()
+  })
+
+  it('将 X 重叠时间戳 VTT 裁剪为严格单调区间，并在无标点长文本回退分句时切出短行', () => {
+    const overlappingVtt = [
+      'WEBVTT',
+      '',
+      '00:00:00.440 --> 00:00:01.440',
+      '<X-word-ms ms=279,700 index=1>political baddies</X-word-ms>',
+      '',
+      '00:00:01.160 --> 00:00:02.401',
+      '<X-word-ms ms=60,139,60,179>we need to talk about what has been going</X-word-ms>',
+      '',
+      '00:00:02.421 --> 00:00:03.441',
+      'on over the last 24 hours because history has been made and everyone is watching closely right now',
+    ].join('\n')
+
+    const parsed = parseWebVtt(overlappingVtt, 'tweet_overlap')
+    expect(parsed).toHaveLength(3)
+    expect(parsed[0]).toEqual({
+      id: 'tweet_overlap_vtt_0',
+      start: 0.44,
+      end: 1.16,
+      text: 'political baddies',
+    })
+    expect(parsed[1].start).toBe(1.16)
+    expect(parsed[1].end).toBe(2.401)
+    for (let i = 1; i < parsed.length; i += 1) {
+      expect(parsed[i].start).toBeGreaterThanOrEqual(parsed[i - 1].end)
+    }
+
+    const longNoPunct = [
+      {
+        id: 'raw_long',
+        start: 0,
+        end: 30,
+        text: 'we need to talk about what has been going on over the last 24 hours because history has been made and everyone is watching Starship land right back on the launch tower in Texas today',
+      },
+    ]
+    const segmented = segmentSubtitleItemsIntoSentences(longNoPunct, false, 28)
+    expect(segmented.length).toBeGreaterThan(4)
+    for (const item of segmented) {
+      expect(item.end).toBeGreaterThan(item.start)
+      expect(item.text.length).toBeLessThanOrEqual(28)
+    }
+  })
+
+  it('利用 X 原生 X-word-ms 词级时间戳展开字幕，且衔接点优先命中下一句', () => {
+    const wordTimedVtt = [
+      'WEBVTT',
+      '',
+      '00:00:00.700 --> 00:00:04.602',
+      '<X-word-ms ms=20,140,100,280,380,159,960,100,280,841 index=2 character_ranges=0-0,1-5,6-8,9-16,17-26,27-31,32-38,39-41,42-48,49-56>I grew my Twitter following from 24,000 to almost 100,000</X-word-ms>',
+    ].join('\n')
+
+    const parsed = parseWebVtt(wordTimedVtt, 'tweet_word_ms')
+    expect(parsed.length).toBe(10)
+    for (let i = 1; i < parsed.length; i += 1) {
+      expect(parsed[i].start).toBeGreaterThanOrEqual(parsed[i - 1].end)
+    }
+    const fromWord = parsed.find((item) => item.text === 'from')
+    expect(fromWord?.start).toBeCloseTo(1.62, 2)
+    expect(fromWord!.start).toBeLessThan(1.8)
+
+    const aligned = alignSentenceLines(
+      buildTimedTranscript(parsed),
+      ['I grew my Twitter following', 'from 24,000 to almost 100,000'],
+      30,
+    )
+    expect(aligned).toHaveLength(2)
+    expect(aligned![1].text.startsWith('from')).toBe(true)
+    expect(aligned![1].start).toBeCloseTo(1.62, 2)
+    expect(aligned![1].start).toBeLessThan(1.8)
+
+    const adjacent = [
+      { id: 'a1', start: 0, end: 1.5, text: 'First sentence' },
+      { id: 'a2', start: 1.5, end: 3.0, text: 'Second sentence' },
+    ]
+    expect(ASRService.getCurrentSubtitle(adjacent, 1.5)?.id).toBe('a2')
   })
 })
 
@@ -261,7 +460,27 @@ describe('转写规范化、分句、语义对齐、字幕翻译与并发注册�
     expect(aligned![0].start).toBe(0)
     expect(aligned![1].end).toBe(4)
 
-    expect(subtitleDisplayWeightLimit(1000, 18)).toBeGreaterThanOrEqual(24)
+    expect(subtitleDisplayWeightLimit(1000, 18)).toBeGreaterThanOrEqual(68)
+    expect(subtitleDisplayWeightLimit(760, 18, 428)).toBeGreaterThanOrEqual(52)
+    expect(subtitleDisplayWeightLimit(287, 13, 510)).toBeLessThanOrEqual(28)
+    expect(subtitleDisplayWeightLimit(287, 13, 510)).toBeGreaterThanOrEqual(20)
+
+    const punctuationOnly = normalizeTranscriptionResponse(
+      {
+        duration: 5,
+        segments: [
+          { start: 0, end: 2, text: '..' },
+          { start: 2, end: 4, text: '……' },
+          { start: 4, end: 5, text: 'Hello' },
+        ],
+      },
+      { videoId: 'v_punct', videoStart: 0, videoEnd: 5, audioDuration: 5 },
+    )
+    expect(punctuationOnly.map((i) => i.text)).toEqual(['Hello'])
+    expect(normalizeTranscriptionResponse(
+      { duration: 3, text: '..' },
+      { videoId: 'v_punct2', videoStart: 0, videoEnd: 3, audioDuration: 3 },
+    )).toEqual([])
 
     const okResult = await segmentSubtitlesForDisplayWithResult(
       source,
@@ -299,6 +518,15 @@ describe('转写规范化、分句、语义对齐、字幕翻译与并发注册�
     )
     expect(sender).toHaveBeenCalledTimes(2)
     expect(translated[0].translation).toBe('你好世界')
+    expect(TranslationService.lastErrorMessage).toBe('')
+
+    const failingSender = vi.fn().mockResolvedValue({ ok: false, error: 'AI HTTP 404: model not found' })
+    await TranslationService.translateSubtitles(
+      [{ id: '1', start: 0, end: 1, text: 'Hello world' }],
+      makePublicConfig(),
+      failingSender,
+    )
+    expect(TranslationService.lastErrorMessage).toContain('model not found')
 
     expect(ASRService.getCurrentSubtitle(translated, 0.5)?.translation).toBe('你好世界')
     expect(ASRService.getCurrentSubtitle(translated, 2.5)).toBeNull()

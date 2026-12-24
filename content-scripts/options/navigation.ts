@@ -20,7 +20,7 @@ function changeSidebarSetting(sidebarSelector: string, state: string | number | 
   if (POPUP_NAV_IDS.has(sidebarSelector)) setNavItemHiddenInMoreMenu(sidebarSelector as NavIconId, state === 'off')
 
   if (state === 'off') {
-    addStyles(sidebarSelector, `${sel} { display: none; }`)
+    addStyles(sidebarSelector, `${sel} { display: none !important; }`)
   } else {
     removeStyles(sidebarSelector)
     onAdd?.()
@@ -31,11 +31,13 @@ export const changeHomeButton = () => {}
 export const changeExploreButton = (state: string | number | boolean) => changeSidebarSetting('explore', state)
 export const changeNotificationsButton = (state: string | number | boolean) => changeSidebarSetting('notifications', state)
 export const changeMessagesButton = (state: string | number | boolean) => changeSidebarSetting('messages', state)
+export const changeCallsButton = (state: string | number | boolean) => changeSidebarSetting('calls', state)
 export const changeBookmarksButton = (state: string | number | boolean) => changeSidebarSetting('bookmarks', state)
 export const changeJobsButton = (state: string | number | boolean) => changeSidebarSetting('jobs', state)
 export const changeArticlesButton = (state: string | number | boolean) => changeSidebarSetting('articles', state)
 export const changeVerifiedOrgsButton = (state: string | number | boolean) => changeSidebarSetting('verifiedOrgs', state)
 export const changeProfileButton = (state: string | number | boolean) => changeSidebarSetting('profile', state)
+export const changeCreatorStudioButton = (state: string | number | boolean) => changeSidebarSetting('creatorStudio', state)
 export const changeChatMoneyButton = (state: string | number | boolean) => changeSidebarSetting('chatMoney', state)
 export const changeMoreMenuButton = (state: string | number | boolean) => changeSidebarSetting('moreMenu', state)
 export const changeXPremiumButton = (state: string | number | boolean) => changeSidebarSetting('xPremium', state, addXPremiumButton)
@@ -103,7 +105,7 @@ export function ensureCustomTweetButton() {
   document.querySelectorAll('.xf-tweet-button-icon').forEach(el => el.remove())
 
   const nativeBtn = document.querySelector(selectors.tweetButton) as HTMLElement | null
-  if (!nativeBtn || !nativeBtn.parentNode) return
+  if (!nativeBtn || !nativeBtn.parentNode || nativeBtn.closest('[data-app-frame-nav]')) return
   if (document.querySelector('.xf-custom-tweet-button')) return
 
   const customBtn = document.createElement('a')
@@ -146,6 +148,8 @@ export const changeNavigationWidth = (
     `@media only screen and (min-width: ${X_NAV_LABELS_MIN_VIEWPORT}px) {
       header[role="banner"] > div,
       header[role="banner"] > div > div > div { width: ${width}px !important; }
+      [data-app-frame-nav],
+      [data-app-frame-nav] > div { width: ${width}px !important; }
     }`
   )
 }
@@ -165,7 +169,13 @@ export const changeNavigationButtonsLabels = (setting: string | number | boolean
 
   removeStyles('customDMsAndSearchStyle')
 
-  const tweetBtn = selectors.tweetButton
+  if (setting === 'never' || setting === 'hover') {
+    const rule = setting === 'never'
+      ? `[data-app-frame-nav] > div { --x-sidebar-open: 0 !important; }\n[data-app-frame-nav] [data-label] { display: none !important; }`
+      : `[data-app-frame-nav]:not(:hover):not(:focus-within) [data-label] { opacity: 0 !important; }`
+    addStyles('xWebNavLabels', rule)
+  } else removeStyles('xWebNavLabels')
+  const tweetBtn = 'a[data-testid="SideNav_NewTweet_Button"]'
 
   if (setting === 'never') {
     removeStyles('alwaysLabels')

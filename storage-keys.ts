@@ -22,11 +22,12 @@ export const KeyHomeButton = 'homeButton'
 export const KeyExploreButton = 'exploreButton'
 export const KeyNotificationsButton = 'notificationsButton'
 export const KeyMessagesButton = 'messagesButton'
+export const KeyCallsButton = 'callsButton'
 export const KeyBookmarksButton = 'bookmarksButton'
 export const KeyJobsButton = 'jobsButton'
 export const KeyArticlesButton = 'articles'
 export const KeyProfileButton = 'profileButton'
-// 已停用：X 把创作者工作室收进了「更多」菜单，弹窗不再提供显隐开关。保留常量供导航图标识别（shared/navItems.ts）使用
+// 新版 X（x-web）已把创作者工作室放回左侧主导航栏
 export const KeyCreatorStudioButton = 'creatorStudioButton'
 export const KeyChatMoneyButton = 'chatMoneyButton'
 export const KeyMoreMenuButton = 'moreMenuButton'
@@ -39,6 +40,7 @@ export const KeyTweetButton = 'tweetButton'
 export const KeySidebarColumn = 'sidebarColumn'
 export const KeyHighlightNonFollowers = 'highlightNonFollowers'
 export const KeyArticleToc = 'articleToc'
+export const KeyArticleTopStats = 'articleTopStats'
 export const KeySearchDefaultLatest = 'searchDefaultLatest' // 新搜索打开「最新」标签
 export const KeySearchFilterBar = 'searchFilterBar' // 搜索结果页标签下的筛选条
 export const KeySearchAskGrok = 'searchAskGrok' // 搜索框下拉里的「问 Grok」
@@ -76,6 +78,7 @@ export const KeyQuickInteractionDock = 'quickInteractionDock'
 
 // Favorite bloggers
 export const KeyFavoriteBloggersEnabled = 'favoriteBloggersEnabled'
+export const KeyFavoriteBloggersNavEnabled = 'favoriteBloggersNavEnabled'
 export const KeyFavoriteBloggers = 'favoriteBloggers'
 
 // Quick List storage keys
@@ -136,6 +139,7 @@ export const KeyTweetFilterKeywords = 'tweetFilterKeywords'
 export const KeyAiServiceBaseUrl = 'aiServiceBaseUrl'
 export const KeyAiServiceApiKey = 'aiServiceApiKey'
 export const KeyAiServiceModel = 'aiServiceModel'
+export const KeyAiServiceProfiles = 'aiServiceProfiles' // 各 AI 服务独立保存的 API Key 与模型映射，JSON 字符串
 
 // AI Repost summary storage keys
 export const KeyAiRepostEnabled = 'aiRepostEnabled'
@@ -156,7 +160,8 @@ export const KeyTranslateTweetMode = 'translateTweetMode' // 'bilingual' | 'targ
 export const KeyTranslateParagraphEnabled = 'translateParagraphEnabled' // 启用页面段落翻译悬浮球
 export const KeyTranslateParagraphAuto = 'translateParagraphAuto' // 自动翻译页面外文长段
 export const KeyTranslateArticleStudioEnabled = 'translateArticleStudioEnabled' // X 长文顶部显示左右对照入口
-export const KeyTranslateTargetLang = 'translateTargetLang' // 'zh-CN' | 'zh-TW' | 'ja' | 'ko' | 'en'
+export const KeyTranslateTargetLang = 'translateTargetLang' // 'zh-CN' | 'zh-TW' | 'en' | 'ja' | 'ko' | 'es' | 'fr' | 'de'
+export const KeyTranslateNativeLang = 'translateNativeLang' // X 长文左右对照母语：'auto'（跟随目标语言）| 'zh-CN' | 'zh-TW' | 'en' | 'ja' | 'ko' | 'es' | 'fr' | 'de'
 export const KeyTranslateModel = 'translateModel' // 翻译与字幕分句专用模型；留空跟随公共默认模型
 
 // X 视频双语字幕
@@ -191,6 +196,7 @@ export const allSettingsKeys = [
   KeyExploreButton,
   KeyNotificationsButton,
   KeyMessagesButton,
+  KeyCallsButton,
   KeyGrokButton,
   KeyXPremiumButton,
   KeyListsButton,
@@ -201,6 +207,7 @@ export const allSettingsKeys = [
   KeyTopicsButton,
   KeyVerifiedOrgsButton,
   KeyProfileButton,
+  KeyCreatorStudioButton,
   KeyChatMoneyButton,
   KeyMoreMenuButton,
   KeyRadarButton,
@@ -230,6 +237,7 @@ export const allSettingsKeys = [
   KeyViralShowLevels,
   KeyViralShowBadge,
   KeyArticleToc,
+  KeyArticleTopStats,
   KeySearchDefaultLatest,
   KeySearchFilterBar,
   KeySearchAskGrok,
@@ -246,6 +254,7 @@ export const allSettingsKeys = [
   KeyTweetFilterAction,
   KeyTweetFilterKeywords,
   KeyFavoriteBloggersEnabled,
+  KeyFavoriteBloggersNavEnabled,
   KeyQuickListAdderEnabled,
   KeyQuickListNavEnabled,
   KeyQuickListNavPosition,
@@ -263,6 +272,7 @@ export const allSettingsKeys = [
   KeyAiServiceBaseUrl,
   KeyAiServiceApiKey,
   KeyAiServiceModel,
+  KeyAiServiceProfiles,
   KeyAiRepostModel,
   KeyAiRepostCustomPrompt,
   KeyAiRepostStylePrompt,
@@ -277,6 +287,7 @@ export const allSettingsKeys = [
   KeyTranslateParagraphAuto,
   KeyTranslateArticleStudioEnabled,
   KeyTranslateTargetLang,
+  KeyTranslateNativeLang,
   KeyTranslateModel,
   KeySubtitleEnabled,
   KeySubtitleDisplayMode,
@@ -322,6 +333,7 @@ export const SPAM_RELEVANT_KEYS = new Set<string>([
   KeyAiServiceBaseUrl,
   KeyAiServiceApiKey,
   KeyAiServiceModel,
+  KeyAiServiceProfiles,
 ])
 
 // 触发 爆款雷达 重新处理的 key 集合
@@ -341,6 +353,7 @@ export const TRANSLATE_RELEVANT_KEYS = new Set<string>([
   KeyAiServiceBaseUrl,
   KeyAiServiceApiKey,
   KeyAiServiceModel,
+  KeyAiServiceProfiles,
   KeyTranslateTweetEnabled,
   KeyTranslateTweetAuto,
   KeyTranslateTweetMode,
@@ -348,6 +361,7 @@ export const TRANSLATE_RELEVANT_KEYS = new Set<string>([
   KeyTranslateParagraphAuto,
   KeyTranslateArticleStudioEnabled,
   KeyTranslateTargetLang,
+  KeyTranslateNativeLang,
   KeyTranslateModel,
   KeySubtitleEnabled,
   KeySubtitleDisplayMode,
@@ -506,6 +520,7 @@ export const defaultPreferences: Record<string, string | number | boolean> = {
   [KeyExploreButton]: 'on',
   [KeyNotificationsButton]: 'on',
   [KeyMessagesButton]: 'on',
+  [KeyCallsButton]: 'on',
   [KeyGrokButton]: 'on',
   [KeyXPremiumButton]: 'on',
   [KeyListsButton]: 'off',
@@ -516,6 +531,7 @@ export const defaultPreferences: Record<string, string | number | boolean> = {
   [KeyTopicsButton]: 'on',
   [KeyVerifiedOrgsButton]: 'on',
   [KeyProfileButton]: 'on',
+  [KeyCreatorStudioButton]: 'on',
   [KeyChatMoneyButton]: 'on',
   [KeyMoreMenuButton]: 'on',
   [KeyRadarButton]: 'off',
@@ -545,6 +561,7 @@ export const defaultPreferences: Record<string, string | number | boolean> = {
   [KeyViralShowLevels]: 'potential,viral',
   [KeyViralShowBadge]: 'on',
   [KeyArticleToc]: 'on',
+  [KeyArticleTopStats]: 'on',
   [KeySearchDefaultLatest]: 'on',
   [KeySearchFilterBar]: 'on',
   [KeySearchAskGrok]: 'on',
@@ -561,6 +578,7 @@ export const defaultPreferences: Record<string, string | number | boolean> = {
   [KeyTweetFilterAction]: 'collapse',
   [KeyTweetFilterKeywords]: defaultTweetFilterKeywords.join('\n'),
   [KeyFavoriteBloggersEnabled]: 'on',
+  [KeyFavoriteBloggersNavEnabled]: 'on',
   [KeyQuickListAdderEnabled]: 'on',
   [KeyQuickListNavEnabled]: 'on',
   [KeyQuickListNavPosition]: 'top',
@@ -578,6 +596,7 @@ export const defaultPreferences: Record<string, string | number | boolean> = {
   [KeyAiServiceBaseUrl]: 'https://api.openai.com/v1',
   [KeyAiServiceApiKey]: '',
   [KeyAiServiceModel]: 'gpt-4o-mini',
+  [KeyAiServiceProfiles]: '{}',
   [KeyAiRepostModel]: '',
   [KeyAiRepostCustomPrompt]: '',
   [KeyAiRepostStylePrompt]: '',
@@ -592,6 +611,7 @@ export const defaultPreferences: Record<string, string | number | boolean> = {
   [KeyTranslateParagraphAuto]: 'off',
   [KeyTranslateArticleStudioEnabled]: 'on',
   [KeyTranslateTargetLang]: 'zh-CN',
+  [KeyTranslateNativeLang]: 'auto',
   [KeyTranslateModel]: '',
   [KeySubtitleEnabled]: 'on',
   [KeySubtitleDisplayMode]: 'bilingual',

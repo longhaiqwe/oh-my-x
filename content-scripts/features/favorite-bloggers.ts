@@ -1,11 +1,12 @@
+import { findHoverCards, MAIN_SELECTOR } from '../../shared/x-dom'
 import { placeProfileAction, cleanupProfileActions, getCurrentProfileActionTarget, styleProfileAction } from '../utilities/profileActions'
-import { KeyFavoriteBloggers, KeyFavoriteBloggersEnabled } from '../../storage-keys'
+import { KeyFavoriteBloggers, KeyFavoriteBloggersEnabled, KeyFavoriteBloggersNavEnabled } from '../../storage-keys'
 import { FAVORITE_BLOGGER_MESSAGE, favoriteAvatarUrl, parseBloggerHandle, toFavoriteBloggers, type FavoriteBlogger } from '../../shared/favorite-bloggers'
 import { MENTION_SEARCH_MESSAGE } from '../../shared/mention-search'
 import { extractHandleFromCard } from '../../shared/quick-list'
 import { t } from '../../shared/i18n'
 import { ACCENT, getThemeColors } from '../utilities/colors'
-import { isNavExpanded, stripNavBadges, syncNavEntryLayout } from '../utilities/navEntry'
+import { isNavExpanded, replaceNavEntryIcon, stripNavBadges, syncNavEntryLayout } from '../utilities/navEntry'
 import { computeNavPanelPosition, getNavAnchorRect } from './quick-list'
 import { getXFontFamily } from '../utilities/xTypography'
 import { createFavoriteBloggerLookup } from './favorite-blogger-lookup'
@@ -443,8 +444,8 @@ async function openPanel(entry: HTMLElement) {
 }
 
 function ensureNav() {
-  const nav = document.querySelector('header[role="banner"] nav[role="navigation"]') || document.querySelector('nav[role="navigation"]')
-  const home = nav?.querySelector<HTMLElement>('a[data-testid="AppTabBar_Home_Link"], a[role="link"][href="/home"]')
+  const nav = document.querySelector('header[role="banner"] nav[role="navigation"]') || document.querySelector('nav[role="navigation"], [data-app-frame-nav] nav')
+  const home = nav?.querySelector<HTMLElement>('a[data-testid="AppTabBar_Home_Link"], a[href="/home"]')
   if (!home) return
   let entry = nav!.querySelector<HTMLAnchorElement>(`.${NAV}`)
   if (!entry) {
@@ -462,8 +463,7 @@ function ensureNav() {
     entry.setAttribute('aria-controls', 'xf-favorites-panel')
     entry.setAttribute('aria-expanded', 'false')
     stripNavBadges(entry)
-    const svg = entry.querySelector('svg')
-    if (svg) { svg.setAttribute('viewBox', '0 0 24 24'); svg.innerHTML = STAR }
+    replaceNavEntryIcon(entry, '0 0 24 24', STAR)
     const target = entry
     entry.addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); void openPanel(target) })
     entry.addEventListener('keydown', event => {
@@ -481,9 +481,19 @@ function ensureNav() {
 }
 
 function profileName(root: Element, handle: string): string {
-  const name = root.querySelector('[data-testid="UserName"], [data-testid="User-Name"]')
+  const heading = root.querySelector('h1')
+  const headingText = heading?.textContent?.trim()
+  if (headingText && !headingText.startsWith('@')) return headingText.slice(0, 100)
+  const name = root.querySelector('[data-testid="UserName"], [data-testid="User-Name"]') || root
   for (const span of name?.querySelectorAll('span') || []) {
+    if (span.closest('button')) continue
     const text = span.textContent?.trim()
+    if (text && !text.startsWith('@')) return text.slice(0, 100)
+  }
+  const lower = `/${handle.toLowerCase()}`
+  for (const link of root.querySelectorAll<HTMLAnchorElement>('a[href]')) {
+    if (link.getAttribute('href')?.replace(/\/$/, '').toLowerCase() !== lower) continue
+    const text = link.textContent?.trim()
     if (text && !text.startsWith('@')) return text.slice(0, 100)
   }
   return handle
@@ -519,7 +529,7 @@ function injectButton(root: Element, blogger: FavoriteBlogger) {
     event.preventDefault()
     event.stopPropagation()
     button.disabled = true
-    const source = root.closest('[data-testid="HoverCard"]') || root.closest('[data-testid="primaryColumn"]') || root
+    const source = root.closest('[data-testid="HoverCard"], [data-base-ui-focusable]') || root.closest(MAIN_SELECTOR) || root
     const avatar = profileAvatar(source, blogger.handle)
     await changeFavorite(isSaved(blogger.handle) ? 'remove' : 'add', { ...blogger, ...(avatar ? { avatar } : {}) })
     button.disabled = false
@@ -547,15 +557,15 @@ function injectBesideName(root: Element, blogger: FavoriteBlogger) {
 }
 
 function scanProfiles() {
-  document.querySelectorAll('[data-testid="HoverCard"]').forEach(card => {
+  findHoverCards().forEach(card => {
     const handle = parseBloggerHandle(extractHandleFromCard(card))
     if (handle) injectBesideName(card, { handle, name: profileName(card, handle) })
   })
   const profile = getCurrentProfileActionTarget()
   if (profile) {
-    injectBesideName(profile.root, { handle: profile.handle, name: profileName(profile.primary, profile.handle) })
+    injectBesideName(profile.root, { handle: profile.handle, name: profileName(profile.root, profile.handle) })
   } else {
-    const primary = document.querySelector('[data-testid="primaryColumn"]')
+    const primary = document.querySelector(MAIN_SELECTOR)
     primary?.querySelectorAll(`.${BUTTON}`).forEach(button => button.remove())
     if (primary) cleanupProfileActions(primary)
   }
@@ -565,9 +575,10 @@ function scanProfiles() {
 export async function runFavoriteBloggersFeature() {
   const request = ++generation
   try {
-    const data = await browser.storage.local.get([KeyFavoriteBloggersEnabled, KeyFavoriteBloggers])
+    const data = await browser.storage.local.get([KeyFavoriteBloggersEnabled, KeyFavoriteBloggersNavEnabled, KeyFavoriteBloggers])
     if (request !== generation) return
     const enabled = data[KeyFavoriteBloggersEnabled] !== 'off'
+    const navEnabled = data[KeyFavoriteBloggersNavEnabled] !== 'off'
     const next = toFavoriteBloggers(data[KeyFavoriteBloggers])
     const changed = loadFailed || JSON.stringify(next) !== JSON.stringify(items)
     items = next
@@ -580,7 +591,13 @@ export async function runFavoriteBloggersFeature() {
       return
     }
     ensureStyles()
-    ensureNav()
+    if (navEnabled) {
+      ensureNav()
+    } else {
+      observeNavLayout(null)
+      document.querySelectorAll(`.${NAV}`).forEach(el => el.remove())
+      closeFavoriteBloggersPanel()
+    }
     scanProfiles()
     if (panel) { theme(panel); if (changed) renderRows(); positionPanel() }
   } catch {

@@ -1,10 +1,12 @@
+import { closestTweet, findTweets, getTweetSection } from '../../shared/x-dom'
+import { extractTweetId } from '../../shared/parse-tweet'
 import { normalizeRepostPreset } from '../../shared/ai-repost-presets'
 import { sendAiRequest, OPEN_SETTINGS } from '../../shared/ai-request'
 import { KeyAiRepostEnabled } from '../../storage-keys'
 import { AI_CONFIG_KEYS, resolveAiService } from '../../shared/ai-service'
 import { collectVisibleText } from '../../shared/parse-tweet'
 import type { AiRepostOptionsResult, RepostSourceInput } from '../../shared/ai-repost'
-import { findComposerRoots } from '../utilities/composer-roots'
+import { findComposerEditor, findComposerRoots, writeComposerTextarea } from '../utilities/composer-roots'
 import { getPrecomposeUrl } from '../options/precompose'
 import addStyles from '../utilities/addStyles'
 import { ACCENT, ACCENT_TEXT, accentAlpha } from '../utilities/colors'
@@ -300,10 +302,10 @@ export function extractTweetIdFromUrl(urlStr: string | null | undefined): string
  */
 export function extractTweetSnapshotFromArticle(article: HTMLElement): CachedClickedTweet | null {
   const doc = article.ownerDocument || document
-  let tweetId: string | undefined
+  let tweetId = extractTweetId(article) ?? undefined
   const timeLink = article.querySelector('time')?.closest<HTMLAnchorElement>('a')
   if (timeLink) {
-    tweetId = extractTweetIdFromUrl(timeLink.getAttribute('href')) || undefined
+    tweetId ||= extractTweetIdFromUrl(timeLink.getAttribute('href')) || undefined
   }
   if (!tweetId) {
     const links = Array.from(
@@ -318,7 +320,7 @@ export function extractTweetSnapshotFromArticle(article: HTMLElement): CachedCli
     }
   }
 
-  const userNameEl = article.querySelector<HTMLElement>('[data-testid="User-Name"]')
+  const userNameEl = getTweetSection(article, 'author') || article.querySelector<HTMLElement>('[data-testid="User-Name"]')
   const authorName = collectVisibleText(doc, userNameEl)
   let authorHandle = ''
   if (userNameEl) {
@@ -330,6 +332,8 @@ export function extractTweetSnapshotFromArticle(article: HTMLElement): CachedCli
   const title = collectVisibleText(doc, titleEl) || undefined
 
   const textEls = Array.from(article.querySelectorAll<HTMLElement>('[data-testid="tweetText"]'))
+  const semanticText = getTweetSection(article, 'text')
+  if (semanticText) textEls.unshift(semanticText)
   const textParts = textEls.map((el) => collectVisibleText(doc, el)).filter(Boolean)
 
   const articleBodyEl =
@@ -367,7 +371,7 @@ export function attachRepostSourceCapture() {
         if (!target) return
         if (target.closest('[role="dialog"]')) return
 
-        const article = target.closest<HTMLElement>('article[data-testid="tweet"]')
+        const article = closestTweet(target)
         if (article) {
           const snap = extractTweetSnapshotFromArticle(article)
           if (snap) {
@@ -386,6 +390,8 @@ export function attachRepostSourceCapture() {
  * 在发帖/引用弹窗中查找编辑器元素
  */
 export function findComposeEditor(modalEl: HTMLElement): HTMLElement | null {
+  const modern = findComposerEditor(modalEl)
+  if (modern instanceof HTMLTextAreaElement) return modern
   const localDraft = modalEl.querySelector<HTMLElement>(
     '.DraftEditor-editorContainer [contenteditable="true"]',
   )
@@ -464,7 +470,7 @@ export function extractLocalRepostSource(modalEl: HTMLElement): {
     ? extractTweetIdFromUrl(doc.location.href)
     : null
   if (inlineTweetId) {
-    for (const article of doc.querySelectorAll<HTMLElement>('article[data-testid="tweet"]')) {
+    for (const article of findTweets(doc)) {
       if (article.closest('[role="dialog"]')) continue
       const snapshot = extractTweetSnapshotFromArticle(article)
       if (snapshot?.tweetId !== inlineTweetId) continue
@@ -575,7 +581,7 @@ export function extractLocalRepostSource(modalEl: HTMLElement): {
   if (articleViewEl) pageBody = collectVisibleText(doc, articleViewEl)
 
   if (!pageBody) {
-    const mainArticle = doc.querySelector<HTMLElement>('article[data-testid="tweet"]')
+    const mainArticle = findTweets(doc)[0]
     if (mainArticle && !modalEl.contains(mainArticle)) {
       const snap = extractTweetSnapshotFromArticle(mainArticle)
       if (snap && isTweetDetailUrl(window.location.href)) {
@@ -646,6 +652,7 @@ function isTweetDetailUrl(urlStr: string): boolean {
 export function replaceComposeEditorText(modalEl: HTMLElement, text: string): boolean {
   const editor = findComposeEditor(modalEl)
   if (!editor) return false
+  if (editor instanceof HTMLTextAreaElement) return writeComposerTextarea(editor, text)
 
   editor.focus()
 
@@ -998,6 +1005,14 @@ function findFallbackBarAnchor(modalEl: HTMLElement, editor: HTMLElement): HTMLE
     editor.closest<HTMLElement>('[data-testid="tweetTextarea_0_label"]') ||
     editor.closest<HTMLElement>('.DraftEditor-root') ||
     editor
+  if (
+    anchor instanceof HTMLTextAreaElement &&
+    anchor.parentElement &&
+    anchor.parentElement !== modalEl &&
+    anchor.parentElement.querySelector('[aria-hidden="true"]')
+  ) {
+    anchor = anchor.parentElement
+  }
   while (anchor.parentElement && anchor.parentElement !== modalEl) {
     const style = getComputedStyle(anchor.parentElement)
     const isRow = style.display.includes('flex') && !style.flexDirection.startsWith('column')

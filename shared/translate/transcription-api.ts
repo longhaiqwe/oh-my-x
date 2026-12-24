@@ -22,6 +22,55 @@ export interface AudioTranscriptionPayload {
   mimeType: string
 }
 
+export interface AsrTestResult {
+  provider: ASRProvider
+  model: string
+  durationMs: number
+}
+
+/** 生成 1 秒、16kHz、16-bit 单声道 PCM WAV 测试音频（含低振幅 440Hz 提示音，避免全静音被服务端拒收） */
+export function createAsrTestAudioPayload(): AudioTranscriptionPayload {
+  const sampleRate = 16000
+  const numSamples = sampleRate
+  const dataSize = numSamples * 2
+  const buffer = new ArrayBuffer(44 + dataSize)
+  const view = new DataView(buffer)
+  const writeAscii = (offset: number, text: string) => {
+    for (let i = 0; i < text.length; i += 1) view.setUint8(offset + i, text.charCodeAt(i))
+  }
+
+  writeAscii(0, 'RIFF')
+  view.setUint32(4, 36 + dataSize, true)
+  writeAscii(8, 'WAVE')
+  writeAscii(12, 'fmt ')
+  view.setUint32(16, 16, true) // PCM chunk size
+  view.setUint16(20, 1, true) // PCM format
+  view.setUint16(22, 1, true) // mono
+  view.setUint32(24, sampleRate, true)
+  view.setUint32(28, sampleRate * 2, true) // byte rate
+  view.setUint16(32, 2, true) // block align
+  view.setUint16(34, 16, true) // bits per sample
+  writeAscii(36, 'data')
+  view.setUint32(40, dataSize, true)
+
+  const toneStart = Math.floor(sampleRate * 0.2)
+  const toneEnd = Math.floor(sampleRate * 0.5)
+  const amplitude = 0.08 * 32767
+  for (let i = toneStart; i < toneEnd; i += 1) {
+    const sample = Math.round(Math.sin((2 * Math.PI * 440 * i) / sampleRate) * amplitude)
+    view.setInt16(44 + i * 2, sample, true)
+  }
+
+  const bytes = new Uint8Array(buffer)
+  let binary = ''
+  const chunkSize = 4096
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    const slice = bytes.subarray(offset, offset + chunkSize)
+    binary += String.fromCharCode(...slice)
+  }
+  return { audioBase64: btoa(binary), mimeType: 'audio/wav' }
+}
+
 export interface TweetTranscriptionResult {
   durationMillis: number
   transcription: TranscriptionResponse
@@ -150,7 +199,13 @@ function decodeAudio(payload: AudioTranscriptionPayload): Blob {
 async function readProviderError(response: Response): Promise<string> {
   try {
     const data = await response.json()
-    return data?.error?.message || data?.message || `HTTP ${response.status}`
+    return (
+      data?.error?.message
+      || (typeof data?.error === 'string' ? data.error : '')
+      || data?.error?.metadata?.raw
+      || data?.message
+      || `HTTP ${response.status}`
+    )
   } catch {
     return `HTTP ${response.status}`
   }
@@ -160,6 +215,7 @@ export async function requestAudioTranscription(
   payload: AudioTranscriptionPayload,
   config: TranslateUserConfig,
   fetcher: typeof fetch = fetch,
+  signal?: AbortSignal,
 ): Promise<TranscriptionResponse> {
   if (!hasMatchingAsrApiKey(config)) {
     const provider = config.asrProvider === 'openrouter'
@@ -182,6 +238,7 @@ export async function requestAudioTranscription(
 
   const send = (withSegments: boolean) => fetcher(endpoint, {
     method: 'POST',
+    signal,
     credentials: 'omit',
     redirect: 'error',
     headers: {
@@ -211,6 +268,33 @@ export async function requestAudioTranscription(
   }
 
   return response.json()
+}
+
+export async function testAsrConnection(
+  config: TranslateUserConfig,
+  fetcher: typeof fetch = fetch,
+  signal?: AbortSignal,
+): Promise<AsrTestResult> {
+  const effectiveSignal = signal ?? (
+    typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+      ? AbortSignal.timeout(25_000)
+      : undefined
+  )
+  const startedAt = Date.now()
+  const res = await requestAudioTranscription(
+    createAsrTestAudioPayload(),
+    { ...config, sourceLang: 'auto' },
+    fetcher,
+    effectiveSignal,
+  )
+  if (!res || typeof res !== 'object' || (typeof res.text !== 'string' && !Array.isArray(res.segments))) {
+    throw new Error('语音识别接口返回格式无效，请检查接口地址与模型')
+  }
+  return {
+    provider: config.asrProvider,
+    model: config.asrModel,
+    durationMs: Math.max(0, Date.now() - startedAt),
+  }
 }
 
 export async function requestTweetTranscription(

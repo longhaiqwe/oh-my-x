@@ -59,10 +59,15 @@ interface AlignedLineRange extends TextRange {
 }
 
 export const MAX_SENTENCE_DISPLAY_WEIGHT = 96
-export const MIN_SENTENCE_DISPLAY_WEIGHT = 32
+export const MIN_SENTENCE_DISPLAY_WEIGHT = 20
+
+/** 判断字幕文本是否包含有效文字或数字（过滤纯标点噪音如 ".." / "……"） */
+export function hasMeaningfulSubtitleText(text: string): boolean {
+  return /[\p{L}\p{N}]/u.test(text)
+}
 const MAX_ALIGNMENT_DROP_RATIO = 0.15
 const MAX_ALIGNMENT_TOKEN_SKIP = 3
-const MAX_SENTENCE_SPLIT_DEPTH = 4
+const MAX_SENTENCE_SPLIT_DEPTH = 8
 const CJK_CHARACTER = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u
 const EMOJI_GRAPHEME = /\p{Extended_Pictographic}/u
 const CLAUSE_BREAK = /[,，;；:：、—–-]/u
@@ -275,7 +280,8 @@ function buildSegmentedItems(
   const { text, timings } = transcript
   const segmented = ranges.map((range, index) => {
     const start = roundTime(timings[range.start].start)
-    const end = roundTime(timings[range.end - 1].end)
+    const rawEnd = roundTime(timings[range.end - 1].end)
+    const end = rawEnd > start ? rawEnd : roundTime(start + 0.05)
     return {
       sentenceIndex: range.sentenceIndex,
       item: {
@@ -514,6 +520,7 @@ export function normalizeTranscriptionResponse(
       const relativeEnd = Number(segment.end)
       if (
         !text
+        || !hasMeaningfulSubtitleText(text)
         || !Number.isFinite(relativeStart)
         || !Number.isFinite(relativeEnd)
         || relativeEnd <= relativeStart
@@ -543,7 +550,7 @@ export function normalizeTranscriptionResponse(
   if (segments.length > 0) return segments
 
   const text = response.text?.trim() || ''
-  if (!text) return []
+  if (!text || !hasMeaningfulSubtitleText(text)) return []
 
   const start = roundTime(window.videoStart)
   const end = roundTime(window.videoEnd)

@@ -1,3 +1,4 @@
+import { PROFILE_LINK_SELECTOR, SIDEBAR_SELECTOR, X_WEB_FRAME } from '../../shared/x-dom'
 import dayjs from 'dayjs'
 import { KeyScheduledPostsCache, KeyScheduledSidebarCollapsed } from '../../storage-keys'
 import {
@@ -10,7 +11,6 @@ import {
   type IntervalTheme,
   type PersistedScheduledItem,
 } from '../options/scheduled-time'
-import selectors from '../selectors'
 import addStyles, { removeStyles, stylesExist } from '../utilities/addStyles'
 import { ACCENT, accentAlpha, getThemeColors } from '../utilities/colors'
 import { getStorage, setStorage } from '../utilities/storage'
@@ -150,7 +150,9 @@ export function findScheduledSidebarSlot(sidebar: Element): PanelSlot | null {
     sidebar.querySelector('[data-testid="SearchBox_Search_Input"]')
   if (search) {
     const block = findBlock(sidebar, search)
-    if (!block) return null
+    if (!block) {
+      return sidebar.closest(X_WEB_FRAME) && search.parentElement === sidebar ? { after: search } : null
+    }
     // 搜索框悬浮在顶部时，下面跟着一个等高的空白占位；面板放在占位后面，不被搜索框盖住
     let after: Element = block
     let next = after.nextElementSibling
@@ -245,7 +247,7 @@ function addStorageListener() {
 
 function isLoggedIn(): boolean {
   return /(?:^|;\s*)twid=/.test(document.cookie) ||
-    Boolean(document.querySelector('[data-testid="AppTabBar_Profile_Link"], [data-testid="SideNav_AccountSwitcher_Button"]'))
+    Boolean(document.querySelector(`${PROFILE_LINK_SELECTOR}, [data-testid="SideNav_AccountSwitcher_Button"]`))
 }
 
 // ---------- 对外接口 ----------
@@ -279,7 +281,7 @@ export async function updateScheduledSidebar(): Promise<void> {
   await ensureLoaded()
   if (!state.enabled) return
 
-  const sidebar = document.querySelector(selectors.rightSidebar)
+  const sidebar = document.querySelector(SIDEBAR_SELECTOR)
   if (!sidebar || !isLoggedIn()) {
     document.getElementById(SCHEDULED_SIDEBAR_ID)?.remove()
     if (sidebar) scheduleRetry()
@@ -527,6 +529,7 @@ function ensureStyles() {
   if (stylesExist(STYLE_ID)) return
   addStyles(STYLE_ID, `
 #${SCHEDULED_SIDEBAR_ID} { container-type: inline-size; box-sizing: border-box; margin: 0 0 16px; padding: 12px 12px 10px; border: 1px solid ${accentAlpha(0.35)}; border-radius: 16px; background: ${accentAlpha(0.04)}; color: var(--xf-ss-fg); font-family: TwitterChirp, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; font-size: 14px; line-height: 1.3; }
+[data-app-frame] aside #${SCHEDULED_SIDEBAR_ID} { margin-bottom: 0; }
 #${SCHEDULED_SIDEBAR_ID} * { box-sizing: border-box; }
 #${SCHEDULED_SIDEBAR_ID} .xf-sched-side-svg { display: inline-flex; flex-shrink: 0; }
 #${SCHEDULED_SIDEBAR_ID} .xf-sched-side-svg svg { width: 100%; height: 100%; }

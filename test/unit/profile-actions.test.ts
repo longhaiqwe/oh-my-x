@@ -124,4 +124,99 @@ describe('昵称右侧的扩展操作', () => {
     expect(document.querySelector('.xf-ql-panel .xf-ql-item')?.textContent).toContain('阅读')
     document.body.click()
   })
+
+  it('新版 x-web 个人主页和悬浮资料卡都显示加列表与收藏，并能提取横幅 restId 和头像', async () => {
+    window.history.replaceState({}, '', '/kayshen_xu')
+    document.body.innerHTML = `<div data-app-frame>
+      <main>
+        <div data-page-header><span>xkayshen（K 神）</span><span>3,291 帖子</span></div>
+        <div class="profile-box">
+          <img src="https://pbs.twimg.com/profile_banners/1490880887206006790/1793070681/1500x500" alt="banner" />
+          <a href="/kayshen_xu/photo"><img src="https://pbs.twimg.com/profile_images/2114916281313046529/wgtYePCg_400x400.jpg" alt="@kayshen_xu" /></a>
+          <div class="min-w-0 flex flex-col items-start" id="xweb-profile-name">
+            <span class="max-w-full min-w-0">
+              <h1 class="inline" dir="auto">xkayshen（K 神）</h1>
+              <span aria-label="认证账号"></span>
+            </span>
+            <span class="flex items-center gap-2">
+              <span dir="ltr">@kayshen_xu</span>
+              <div>关注了你</div>
+            </span>
+          </div>
+        </div>
+        <div role="tablist"><a role="tab" href="/kayshen_xu">帖子</a></div>
+      </main>
+    </div>
+    <div data-base-ui-portal>
+      <div data-base-ui-focusable id="xweb-hovercard">
+        <a href="/kayshen_xu"><img src="https://pbs.twimg.com/profile_images/2114916281313046529/wgtYePCg_200x200.jpg" alt="@kayshen_xu" /></a>
+        <div class="min-w-0 flex flex-col items-start">
+          <span>
+            <a href="/kayshen_xu"><div dir="auto">xkayshen（K 神）</div></a>
+          </span>
+          <span>
+            <a href="/kayshen_xu"><span dir="ltr">@kayshen_xu</span></a>
+          </span>
+        </div>
+        <a href="/kayshen_xu/verified_followers">2,090 关注者</a>
+      </div>
+    </div>`
+
+    scanAndInjectHoverCards()
+    await runFavoriteBloggersFeature()
+
+    const groups = [...document.querySelectorAll<HTMLElement>('.xf-profile-name-actions')]
+    expect(groups).toHaveLength(2)
+
+    const profileGroup = document.querySelector<HTMLElement>('#xweb-profile-name .xf-profile-name-actions')!
+    expect([...profileGroup.children].map(el => el.textContent)).toEqual(['加列表', '收藏'])
+    expect(profileGroup.previousElementSibling?.querySelector('h1')?.textContent).toBe('xkayshen（K 神）')
+    expect(profileGroup.nextElementSibling?.textContent).toContain('@kayshen_xu')
+    expect(document.getElementById('xf-profile-actions-style')?.textContent).toContain('row-gap: 6px')
+    for (const btn of profileGroup.querySelectorAll<HTMLButtonElement>('button')) {
+      expect(btn.style.height).toBe('24px')
+      expect(btn.style.borderStyle).toBe('solid')
+      expect(btn.style.borderRadius).toBe('9999px')
+    }
+
+    const hoverGroup = document.querySelector<HTMLElement>('#xweb-hovercard .xf-profile-name-actions')!
+    expect([...hoverGroup.children].map(el => el.textContent)).toEqual(['加列表', '收藏'])
+    for (const btn of hoverGroup.querySelectorAll<HTMLButtonElement>('button')) {
+      expect(btn.style.height).toBe('24px')
+      expect(btn.style.borderStyle).toBe('solid')
+      expect(btn.style.borderRadius).toBe('9999px')
+    }
+
+    // 从横幅图提取 restId 并传给后台
+    profileGroup.querySelector<HTMLButtonElement>('.xf-quick-list-btn')!.click()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    document.querySelector<HTMLElement>('.xf-ql-panel .xf-ql-item')!.click()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(browser.runtime.sendMessage).toHaveBeenCalledWith({
+      type: 'XF_ADD_TO_LIST',
+      listId: '123',
+      handle: 'kayshen_xu',
+      userId: '1490880887206006790',
+    })
+    document.body.click()
+
+    // 收藏保存昵称与头像
+    profileGroup.querySelector<HTMLButtonElement>('.xf-favorite-blogger-button')!.click()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(browser.runtime.sendMessage).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'XF_FAVORITE_BLOGGER',
+      action: 'add',
+      blogger: {
+        handle: 'kayshen_xu',
+        name: 'xkayshen（K 神）',
+        avatar: 'https://pbs.twimg.com/profile_images/2114916281313046529/wgtYePCg_400x400.jpg',
+      },
+    }))
+
+    // 路由切换后清理主页旧按钮
+    window.history.replaceState({}, '', '/another_user')
+    scanAndInjectHoverCards()
+    await runFavoriteBloggersFeature()
+    expect(document.querySelector('#xweb-profile-name .xf-profile-name-actions')).toBeNull()
+  })
 })

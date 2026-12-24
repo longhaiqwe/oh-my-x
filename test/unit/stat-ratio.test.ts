@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest'
+import timeline from '../fixtures/x-web/timeline.html?raw'
 import {
   parseStatNumber,
   extractCountFromElement,
@@ -338,6 +339,28 @@ describe('stat-ratio.ts 单元测试', () => {
       expect(css).toContain('max-width: 100% !important')
       expect(css).toContain('flex: 1 1 auto !important')
       expect(css).toContain('flex-shrink: 0 !important')
+    })
+  })
+
+  describe('x-web 个人资料页互动栏', () => {
+    beforeEach(() => {
+      document.body.innerHTML = timeline
+    })
+
+    it('从内层 button 的 aria-label 读取精确计数并只保留单个徽章', () => {
+      window.history.pushState({}, '', '/example')
+      const main = document.querySelector('main')!
+      main.insertAdjacentHTML('afterbegin', '<a href="/example/verified_followers">1,000 关注者</a>')
+
+      for (let i = 0; i < 3; i++) {
+        addStatRatioBadges('*')
+      }
+
+      const likeSlot = document.querySelector('[data-engagement-action="like"]')!
+      const likeBadges = likeSlot.querySelectorAll('.xf-stat-ratio-badge')
+      expect(likeBadges).toHaveLength(1)
+      expect(likeBadges[0].querySelector('.xf-tt-sub')?.textContent).toContain('54 / 1,000')
+      expect(likeSlot.querySelector('button')?.textContent?.trim()).toBe('54')
     })
   })
 })

@@ -1,3 +1,4 @@
+import { COMPOSER_TEXTAREA, insertComposerTextarea } from '../utilities/composer-roots'
 // 按名字艾特：在发帖框 @ 后面输入非英文名字时，用 X 的用户查询接口列出账号，选中后换成 @用户名。
 // 纯英文的 @ 由 X 自己的候选框处理，这里不重复。
 import { KeyMentionByName } from '../../storage-keys'
@@ -8,7 +9,7 @@ import addStyles, { stylesExist } from '../utilities/addStyles'
 import { getThemeColors } from '../utilities/colors'
 import { getStorage } from '../utilities/storage'
 
-const EDITOR_SELECTOR = '[data-testid^="tweetTextarea"][contenteditable="true"]'
+const EDITOR_SELECTOR = `[data-testid^="tweetTextarea"][contenteditable="true"], ${COMPOSER_TEXTAREA}`
 const UPDATE_DELAY_MS = 150
 const MENU_WIDTH = 320
 const MENU_MAX_HEIGHT = 360
@@ -64,6 +65,11 @@ function elementOf(node: Node | null): Element | null {
 }
 
 function readCaret(): Caret | null {
+  const active = document.activeElement
+  if (active instanceof HTMLTextAreaElement && active.matches(COMPOSER_TEXTAREA)) {
+    if (active.selectionStart !== active.selectionEnd) return null
+    return { editor: active, block: active, textBefore: active.value.slice(0, active.selectionStart) }
+  }
   const selection = window.getSelection()
   if (!selection || selection.rangeCount === 0 || !selection.isCollapsed) return null
   const anchor = elementOf(selection.anchorNode)
@@ -260,6 +266,7 @@ function highlight(index: number) {
 }
 
 function caretRect(editor: HTMLElement): DOMRect {
+  if (editor instanceof HTMLTextAreaElement) return editor.getBoundingClientRect()
   const selection = window.getSelection()
   const range = selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : null
   const rects = typeof range?.getClientRects === 'function' ? range.getClientRects() : null
@@ -320,6 +327,10 @@ function choose(user: MentionUser) {
   const caret = readCaret()
   if (!caret || caret.editor !== current.editor) return
   const found = findMentionQuery(caret.textBefore)
+  if (found && current.editor instanceof HTMLTextAreaElement) {
+    insertComposerTextarea(current.editor, `@${user.handle} `, found.start, caret.textBefore.length)
+    return
+  }
   const range = found && rangeForText(caret.block, found.start, caret.textBefore.length)
   if (!range) return
   const selection = window.getSelection()!

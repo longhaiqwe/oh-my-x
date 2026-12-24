@@ -13,12 +13,13 @@ import {
 import { getStorage, setStorage } from '../../../../content-scripts/utilities/storage'
 import { extractListId, toPlainQuickLists, sortQuickLists, type QuickListItem } from '../../../../shared/quick-list'
 import { useI18n } from '../../composables/useI18n'
+import { useStorageKey } from '../../composables/useStorageKey'
 import { errorText } from '../../../../shared/errors'
 
 const { t } = useI18n()
 
 const adderEnabled = ref(true)
-const navEnabled = ref(true)
+const { value: navEnabled, setValue: setNavEnabled } = useStorageKey(KeyQuickListNavEnabled)
 const navPosition = ref<'top' | 'sidebar'>('top')
 const lists = ref<QuickListItem[]>([])
 const manualInput = ref('')
@@ -46,12 +47,10 @@ function showNotice(msg: string, isErr = false) {
 onMounted(async () => {
   const stored = await getStorage([
     KeyQuickListAdderEnabled,
-    KeyQuickListNavEnabled,
     KeyQuickListNavPosition,
     KeyQuickLists,
   ])
   adderEnabled.value = stored[KeyQuickListAdderEnabled] !== 'off'
-  navEnabled.value = stored[KeyQuickListNavEnabled] !== 'off'
   navPosition.value = (stored[KeyQuickListNavPosition] === 'sidebar' ? 'sidebar' : 'top')
 
   lists.value = toPlainQuickLists(stored[KeyQuickLists])
@@ -63,8 +62,7 @@ async function toggleAdder(val: boolean) {
 }
 
 async function toggleNav(val: boolean) {
-  navEnabled.value = val
-  await setStorage({ [KeyQuickListNavEnabled]: val ? 'on' : 'off' })
+  await setNavEnabled(val)
 }
 
 async function setNavPos(value: string) {

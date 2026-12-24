@@ -1,3 +1,4 @@
+import { getTweetSection } from './x-dom'
 /**
  * 推文/长文曝光量（views）拦截、归属识别与格式化纯逻辑
  * 供 MAIN world 拦截器、isolated world 内容脚本及单元测试共用。
@@ -232,6 +233,11 @@ function belongsToTweetContainer(el: Element, container: Element): boolean {
  * 跳过引用推文、推文正文链接与长文正文内嵌入的帖子链接。
  */
 export function getTweetViewOwnerIds(article: Element, pathname?: string): string[] {
+  const semantic = getTweetSection(article, 'time')
+  const canonical = article.getAttribute('data-href') || semantic?.closest('a')?.getAttribute('href') ||
+    semantic?.querySelector('a')?.getAttribute('href')
+  const canonicalId = canonical?.match(STATUS_OR_ARTICLE_ID_RE)?.[1]
+  if (canonicalId) return [canonicalId]
   const ids: string[] = []
 
   const isReader =
@@ -269,6 +275,8 @@ export function getTweetViewOwnerIds(article: Element, pathname?: string): strin
  * 提取推文分析页链接（/<handle>/status/<id>/analytics），跳过嵌套引用帖。
  */
 export function getTweetAnalyticsHref(article: Element, fallbackStatusId?: string): string | null {
+  const canonicalPath = article.getAttribute('data-href')?.match(STATUS_PATH_RE)?.[1]
+  if (canonicalPath) return `${canonicalPath}/analytics`
   const extractPath = (el: Element | null | undefined): string | null => {
     if (!el || !belongsToTweetContainer(el, article)) return null
     const href = el.getAttribute('href') || ''

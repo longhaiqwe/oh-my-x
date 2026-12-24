@@ -2,10 +2,14 @@ import type { PublicTranslateConfig } from '../../../shared/translate/types'
 import { isVideoEligibleForSubtitles } from '../../../shared/translate/video-sites'
 import { SubtitleOverlay } from './overlay'
 
+const SCAN_THROTTLE_MS = 80
+
 export class VideoDetector {
   private activeOverlays = new Map<HTMLVideoElement, SubtitleOverlay>()
   private observer: MutationObserver | null = null
   private scanTimer: ReturnType<typeof setTimeout> | null = null
+  private lastScanAt = 0
+  private scanPending = false
   private currentConfig: PublicTranslateConfig | undefined
 
   start(initialConfig?: PublicTranslateConfig) {
@@ -14,11 +18,22 @@ export class VideoDetector {
 
     if (!this.observer && typeof MutationObserver !== 'undefined') {
       this.observer = new MutationObserver(() => {
-        if (this.scanTimer) clearTimeout(this.scanTimer)
-        this.scanTimer = setTimeout(() => {
-          this.scanTimer = null
+        const now = Date.now()
+        const elapsed = now - this.lastScanAt
+        if (elapsed >= SCAN_THROTTLE_MS && !this.scanTimer) {
           this.scanVideos()
-        }, 120)
+          return
+        }
+        this.scanPending = true
+        if (!this.scanTimer) {
+          this.scanTimer = setTimeout(() => {
+            this.scanTimer = null
+            if (this.scanPending) {
+              this.scanPending = false
+              this.scanVideos()
+            }
+          }, Math.max(0, SCAN_THROTTLE_MS - elapsed))
+        }
       })
 
       this.observer.observe(document.body || document.documentElement, {
@@ -33,6 +48,7 @@ export class VideoDetector {
       clearTimeout(this.scanTimer)
       this.scanTimer = null
     }
+    this.scanPending = false
     this.scanVideos()
   }
 
@@ -76,6 +92,7 @@ export class VideoDetector {
   }
 
   private scanVideos() {
+    this.lastScanAt = Date.now()
     const videos = Array.from(new Set(this.deepFindVideos(document)))
 
     videos.forEach((video) => {
@@ -103,6 +120,8 @@ export class VideoDetector {
       clearTimeout(this.scanTimer)
       this.scanTimer = null
     }
+    this.lastScanAt = 0
+    this.scanPending = false
     if (this.observer) {
       this.observer.disconnect()
       this.observer = null

@@ -27,6 +27,8 @@ import addStyles, { removeStyles, stylesExist } from '../utilities/addStyles'
 import { ACCENT, ACCENT_TEXT, getThemeColors } from '../utilities/colors'
 import { getXFontFamily } from '../utilities/xTypography'
 
+const WEB_PREVIEW_GRID = 'data-xf-web-media-grid'
+const WEB_PREVIEW_STYLE = 'composerWebMediaGrid'
 const ROOT_SELECTOR = '[data-testid="attachments"]'
 const STYLE_ID = 'composerMediaGrid'
 
@@ -379,6 +381,36 @@ function observeRoot(root: HTMLElement) {
   }
 }
 
+/** Apply the grid only to a complete group of local image previews. Native order stays intact. */
+function updateXWebMediaPreviewGrids() {
+  const groups = new Set<HTMLElement>()
+  for (const dropzone of document.querySelectorAll<HTMLElement>('[data-composer] [data-media-upload-dropzone], [data-composer][data-media-upload-dropzone]')) {
+    if (dropzone.querySelector('video, [data-icon="icon-gif"][aria-pressed="true"]')) continue
+    const previews = [...dropzone.querySelectorAll<HTMLImageElement>('img[src^="blob:"]')]
+    if (previews.length < 2 || previews.length > MAX_COMPOSER_MEDIA) continue
+    const grid = commonAncestor(previews, dropzone)
+    if (!grid || grid.querySelector('input, textarea, [role="toolbar"], [contenteditable]')) continue
+    if (grid.children.length !== previews.length ||
+      ![...grid.children].every(tile => previews.filter(image => tile.contains(image)).length === 1)) continue
+    groups.add(grid)
+  }
+
+  document.querySelectorAll<HTMLElement>(`[${WEB_PREVIEW_GRID}]`).forEach(grid => {
+    if (!groups.has(grid)) grid.removeAttribute(WEB_PREVIEW_GRID)
+  })
+  if (!groups.size) return
+  if (!stylesExist(WEB_PREVIEW_STYLE)) {
+    addStyles(WEB_PREVIEW_STYLE, `
+      [${WEB_PREVIEW_GRID}]{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+      [${WEB_PREVIEW_GRID}]>*{min-width:0;width:100%!important}
+      [${WEB_PREVIEW_GRID}] img{object-fit:contain!important}
+    `)
+  }
+  for (const grid of groups) {
+    if (!grid.hasAttribute(WEB_PREVIEW_GRID)) grid.setAttribute(WEB_PREVIEW_GRID, '')
+  }
+}
+
 export function updateComposerMediaGrids() {
   for (const [root, observer] of observers) {
     if (!root.isConnected) {
@@ -387,6 +419,7 @@ export function updateComposerMediaGrids() {
     }
   }
   if (!enabled) return
+  updateXWebMediaPreviewGrids()
   const roots = document.querySelectorAll<HTMLElement>(ROOT_SELECTOR)
   if (!roots.length) return
   ensureStyles()
@@ -405,6 +438,8 @@ export function setComposerMediaGridEnabled(next: boolean) {
   observers.clear()
   document.querySelectorAll<HTMLElement>(ROOT_SELECTOR).forEach(clearRoot)
   removeStyles(STYLE_ID)
+  removeStyles(WEB_PREVIEW_STYLE)
+  document.querySelectorAll(`[${WEB_PREVIEW_GRID}]`).forEach(grid => grid.removeAttribute(WEB_PREVIEW_GRID))
 }
 
 /** 请 MAIN world 按 ids 的顺序重排；同步返回是否成功 */

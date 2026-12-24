@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanupViralRadar, runViralRadar } from '../../content-scripts/features/viral-radar'
+import { removeArticleTopStats, setArticleTopStatsEnabled, updateArticleTopStats } from '../../content-scripts/features/article-top-stats'
 
 const statusId = '2122568684312940870'
 
 afterEach(() => {
   cleanupViralRadar()
+  removeArticleTopStats()
   document.body.replaceChildren()
   window.history.replaceState(null, '', '/')
   vi.restoreAllMocks()
@@ -124,5 +126,48 @@ describe('长文详情页流速', () => {
 
     await runViralRadar()
     expect(document.querySelectorAll('[data-xf-viral-badge]')).toHaveLength(1)
+  })
+
+  it.each(['/u/status/2122568684312940870', '/u/article/999'])('x-web 长文在顶部和底部都显示流速，且忽略正文内嵌推文 (%s)', async (pathname) => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 10, 17, 11, 32, 42))
+    window.history.replaceState(null, '', pathname)
+    setArticleTopStatsEnabled(true)
+    document.body.innerHTML = `<div data-app-frame><main><article>
+      <a data-article-part="cover" href="/u/status/${statusId}/photo/1"></a>
+      <h1 data-article-part="title">长文标题</h1>
+      <div data-article-part="byline">15 分钟阅读</div>
+      <div data-article-part="body">
+        <div role="article" data-href="/other/status/123">
+          <a href="/other/status/123/analytics">999,999 浏览</a>
+        </div>
+      </div>
+      <div class="meta-row">
+        <a href="/u/status/${statusId}">17:45 · 2026年11月17日</a>
+        <a href="/u/status/${statusId}/analytics"><div>5,845</div><div>浏览</div></a>
+      </div>
+      <div role="group" aria-label="7 条回复、18 转帖、56 次点赞、83 次收藏、5845 次观看">
+        <div data-engagement-action="reply"><button type="button"><span class="x-animated-count-visual">7</span></button></div>
+        <div data-engagement-action="retweet"><button type="button"><span class="x-animated-count-visual">18</span></button></div>
+        <div data-engagement-action="like"><button type="button"><span class="x-animated-count-visual">56</span></button></div>
+        <div data-engagement-action="bookmark"><button type="button"><span class="x-animated-count-visual">83</span></button></div>
+      </div>
+    </article></main></div>`
+
+    updateArticleTopStats()
+    await runViralRadar(true)
+
+    const topBadge = document.querySelector('.xf-article-top-stats [data-stat="views"] [data-xf-viral-badge="1"]')
+    const bottomBadge = document.querySelector('.meta-row a[href$="/analytics"] [data-xf-viral-badge="1"]')
+    expect(topBadge?.textContent).toBe('🚀 1k/h')
+    expect(bottomBadge?.textContent).toBe('🚀 1k/h')
+
+    // 顶部栏重绘时保留流速徽章
+    updateArticleTopStats()
+    expect(document.querySelector('.xf-article-top-stats [data-stat="views"] [data-xf-viral-badge="1"]')?.textContent).toBe('🚀 1k/h')
+
+    // 清理雷达后上下两处一并清除
+    cleanupViralRadar()
+    expect(document.querySelector('.xf-article-top-stats [data-xf-viral-badge="1"]')).toBeNull()
+    expect(document.querySelector('.meta-row a[href$="/analytics"] [data-xf-viral-badge="1"]')).toBeNull()
   })
 })

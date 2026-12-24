@@ -1,16 +1,20 @@
+import { closestTweet, findTweets, findXWebFollowRows, getTweetSection, MAIN_SELECTOR, TWEET_SELECTOR, X_WEB_TWEET } from '../../shared/x-dom'
 import { getLocale, t } from '../../shared/i18n'
 import { USER_METRICS_TYPE, XF_BRIDGE_MARKER } from '../../shared/bridge'
 import {
   formatFollowerCount,
   formatFollowerTooltip,
   getFollowerTier,
+  parseCompactCount,
   type UserMetrics,
 } from '../../shared/user-metrics-interceptor'
 import { KeyUserFollowerCount } from '../../storage-keys'
 import { getStorage } from '../utilities/storage'
+import { getCurrentProfileActionTarget } from '../utilities/profileActions'
 import type { UserFollowerCountMode } from '../../shared/settings'
 
 export const FOLLOWER_BADGE_CLASS = 'xf-user-followers-badge'
+const PROFILE_HEADER_BADGE_ATTR = 'data-xf-profile-header-badge'
 const STYLES_INJECTED_ID = 'xf-user-followers-styles'
 const BOUND_ATTR = 'data-xf-follower-bound'
 
@@ -18,6 +22,7 @@ const BOUND_ATTR = 'data-xf-follower-bound'
  * 内存缓存：handle.toLowerCase() 或 restId -> UserMetrics
  */
 export const userMetricsMemory: Record<string, UserMetrics> = {}
+const approximateMetricHandles = new Set<string>()
 
 /**
  * 已知的粉丝数：先读拦截器写在作者名区域上的值（要和 handle 对得上），再读内存缓存；都没有时返回 null。
@@ -72,7 +77,10 @@ export function listenForUserFollowerMetricsApi() {
       if (payload && typeof payload === 'object') {
         let changed = false
         for (const [key, metrics] of Object.entries(payload)) {
-          if (!userMetricsMemory[key] || userMetricsMemory[key].followersCount !== metrics.followersCount) {
+          const lower = metrics?.screenName?.toLowerCase()
+          const wasApproximate = Boolean(lower && approximateMetricHandles.has(lower))
+          if (lower) approximateMetricHandles.delete(lower)
+          if (!userMetricsMemory[key] || userMetricsMemory[key].followersCount !== metrics.followersCount || wasApproximate) {
             userMetricsMemory[key] = metrics
             changed = true
           }
@@ -123,6 +131,9 @@ export function ensureFollowerBadgeStyles() {
       align-items: center !important;
     }
     .xf-user-followers-line .${FOLLOWER_BADGE_CLASS} {
+      margin-left: 0 !important;
+    }
+    [data-app-frame] .${FOLLOWER_BADGE_CLASS}[${PROFILE_HEADER_BADGE_ATTR}="1"] {
       margin-left: 0 !important;
     }
     .xf-follower-pill {
@@ -294,10 +305,18 @@ function createOrUpdateBadgeElement(
   const countStr = formatFollowerCount(metrics.followersCount, getLocale())
   const tooltipText = formatFollowerTooltip(metrics, { followers: t('followersPage.followers'), following: t('followersPage.following') }, getLocale())
 
-  badge.title = tooltipText
-  badge.setAttribute('data-xf-followers-count', String(metrics.followersCount))
+  if (badge.title !== tooltipText) {
+    badge.title = tooltipText
+  }
+  const nextCount = String(metrics.followersCount)
+  if (badge.getAttribute('data-xf-followers-count') !== nextCount) {
+    badge.setAttribute('data-xf-followers-count', nextCount)
+  }
   if (metrics.screenName) {
-    badge.setAttribute('data-xf-handle', metrics.screenName.toLowerCase())
+    const nextHandle = metrics.screenName.toLowerCase()
+    if (badge.getAttribute('data-xf-handle') !== nextHandle) {
+      badge.setAttribute('data-xf-handle', nextHandle)
+    }
   }
 
   let pill = badge.querySelector('.xf-follower-pill') as HTMLElement | null
@@ -305,8 +324,14 @@ function createOrUpdateBadgeElement(
     pill = document.createElement('span')
     badge.append(pill)
   }
-  pill.className = `xf-follower-pill t${tier}`
-  pill.textContent = t('followersPage.pill', { count: countStr })
+  const nextPillClass = `xf-follower-pill t${tier}`
+  if (pill.className !== nextPillClass) {
+    pill.className = nextPillClass
+  }
+  const nextPillText = t('followersPage.pill', { count: countStr })
+  if (pill.textContent !== nextPillText) {
+    pill.textContent = nextPillText
+  }
 
   return badge
 }
@@ -323,7 +348,7 @@ function findUserCellNameRow(cell: HTMLElement, handle: string): HTMLElement | n
   const candidateLinks = userLinks.filter((a) => {
     if (a.closest('[data-testid="socialContext"]')) return false
     const href = a.getAttribute('href')?.toLowerCase() || ''
-    const m = href.match(/^\/([A-Za-z0-9_]{1,15})(?:\/|$)/)
+    const m = href.match(/^\/([A-Za-z0-9_]{1,15})\/?$/)
     return m && m[1] === lowerHandle
   })
 
@@ -340,6 +365,16 @@ function findUserCellNameRow(cell: HTMLElement, handle: string): HTMLElement | n
       if (a === nameLink) return false
       return a.textContent?.trim().startsWith('@')
     })
+  }
+
+  // x-web 用户列表行：第一行是包裹昵称与认证图标的 flex <span>
+  if (
+    cell.closest('[data-app-frame]') &&
+    nameLink.parentElement &&
+    nameLink.parentElement !== cell &&
+    !containsHandle(nameLink.parentElement)
+  ) {
+    return nameLink.parentElement
   }
 
   // 寻找真实蓝 V（必须在 nameLink 内部，或者与 nameLink 在同一第一行内）
@@ -526,7 +561,7 @@ function processTweetHeader(userNameEl: HTMLElement) {
 
   let mountTarget = userNameEl.querySelector(`.${FOLLOWER_BADGE_CLASS}`) as HTMLElement | null
   if (!mountTarget) {
-    const tweetArticle = userNameEl.closest('article[data-testid="tweet"]')
+    const tweetArticle = closestTweet(userNameEl)
     const line = tweetArticle?.querySelector('.xf-user-followers-line')
     if (line) {
       mountTarget = line.querySelector(`.${FOLLOWER_BADGE_CLASS}`) as HTMLElement | null
@@ -545,7 +580,7 @@ function processTweetHeader(userNameEl: HTMLElement) {
   }
 
   // 判断是否为两行布局（如推文详情页 / 文章页）：没有时间戳 <time> 元素
-  const isTwoLineDetail = !userNameEl.querySelector('time')
+  const isTwoLineDetail = !userNameEl.querySelector('time') && !userNameEl.closest(X_WEB_TWEET)
 
   if (isTwoLineDetail) {
     // 详情页 / 文章页：第一行是昵称+认证蓝V，第二行是@handle
@@ -596,6 +631,155 @@ function processTweetHeader(userNameEl: HTMLElement) {
   }
 }
 
+const PROFILE_METRICS_ROUTE_RE = /^\/([A-Za-z0-9_]{1,15})(?:\/(?:with_replies|reposts|media|highlights|articles|likes))?\/?$/
+
+/**
+ * x-web 直达个人主页为 SSR，且部分接口不返回 relationship_counts；
+ * 从页头关注者/正在关注链接回填当前博主指标（不覆盖已有精确值）。
+ */
+function seedCurrentProfileMetrics() {
+  const match = window.location.pathname.match(PROFILE_METRICS_ROUTE_RE)
+  if (!match) return
+  const handle = match[1]
+  const lower = handle.toLowerCase()
+  if (EXCLUDED_HANDLES.has(lower)) return
+  const main = document.querySelector(MAIN_SELECTOR)
+  if (!main) return
+
+  const findProfileLink = (selector: string) =>
+    [...main.querySelectorAll<HTMLAnchorElement>(selector)].find(
+      (a) => !a.closest('[role="article"], article'),
+    ) ?? null
+
+  const followerLink =
+    findProfileLink(`a[href="/${handle}/verified_followers" i]`) ??
+    findProfileLink(`a[href="/${handle}/followers" i]`)
+  const followingLink = findProfileLink(`a[href="/${handle}/following" i]`)
+
+  const followersCount = followerLink ? parseCompactCount(followerLink.textContent || '') : null
+  const followingCount = followingLink ? parseCompactCount(followingLink.textContent || '') : null
+
+  let restId: string | undefined
+  let exactFollowers: number | null = null
+  let exactFollowing: number | null = null
+  const mainScreenName = main.getAttribute('data-xf-screen-name')?.toLowerCase()
+  if (mainScreenName === lower) {
+    const id = main.getAttribute('data-xf-rest-id')
+    if (id && /^\d+$/.test(id)) restId = id
+    const rawFollowers = main.getAttribute('data-xf-followers-count')
+    if (rawFollowers) {
+      const n = parseInt(rawFollowers, 10)
+      if (!isNaN(n) && n >= 0) exactFollowers = n
+    }
+    const rawFollowing = main.getAttribute('data-xf-following-count')
+    if (rawFollowing) {
+      const n = parseInt(rawFollowing, 10)
+      if (!isNaN(n) && n >= 0) exactFollowing = n
+    }
+  }
+  if (!restId) {
+    const restNode = main.querySelector('[data-xf-rest-id]')
+    if (restNode?.getAttribute('data-xf-screen-name')?.toLowerCase() === lower) {
+      const id = restNode.getAttribute('data-xf-rest-id')
+      if (id && /^\d+$/.test(id)) restId = id
+    }
+  }
+  if (!restId) {
+    const banner = [...main.querySelectorAll<HTMLImageElement>('img[src*="/profile_banners/"]')].find(
+      (img) => !img.closest('[role="article"], article'),
+    )
+    const bannerMatch = banner?.getAttribute('src')?.match(/\/profile_banners\/(\d+)\//)
+    if (bannerMatch?.[1]) restId = bannerMatch[1]
+  }
+
+  const existing = userMetricsMemory[lower]
+  if (exactFollowers !== null) {
+    approximateMetricHandles.delete(lower)
+    userMetricsMemory[lower] = {
+      screenName: existing?.screenName || handle,
+      name: existing?.name,
+      followersCount: exactFollowers,
+      followingCount: exactFollowing ?? followingCount ?? existing?.followingCount,
+      restId: restId || existing?.restId,
+    }
+    return
+  }
+
+  if (!existing || existing.screenName.toLowerCase() !== lower) {
+    if (followersCount === null) return
+    approximateMetricHandles.add(lower)
+    userMetricsMemory[lower] = {
+      screenName: handle,
+      followersCount,
+      followingCount: followingCount ?? undefined,
+      restId,
+    }
+    return
+  }
+
+  if (existing.followingCount === undefined && followingCount !== null) {
+    existing.followingCount = followingCount
+  }
+  if (!existing.restId && restId) {
+    existing.restId = restId
+  }
+}
+
+function clearProfileHeaderBadges(keep?: HTMLElement | null) {
+  document.querySelectorAll<HTMLElement>(`.${FOLLOWER_BADGE_CLASS}[${PROFILE_HEADER_BADGE_ATTR}="1"]`).forEach((el) => {
+    if (el !== keep) removeBadgeElement(el)
+  })
+}
+
+/**
+ * 在博主主页资料头部的 @handle 行末尾挂载彩色分级粉丝数徽章
+ */
+function processProfileHeader() {
+  const profile = getCurrentProfileActionTarget()
+  if (!profile) {
+    clearProfileHeaderBadges()
+    return
+  }
+  const lower = profile.handle.toLowerCase()
+  const metrics = userMetricsMemory[lower]
+  if (!metrics || metrics.screenName.toLowerCase() !== lower || metrics.followersCount < 0) {
+    clearProfileHeaderBadges()
+    return
+  }
+
+  const handleMatches = [...profile.root.querySelectorAll<HTMLElement>('span')].filter(
+    (span) => span.textContent?.trim().toLowerCase() === `@${lower}`,
+  )
+  const handleSpan = handleMatches.find((span) => !span.querySelector('span, a')) || handleMatches[handleMatches.length - 1]
+  if (!handleSpan) {
+    clearProfileHeaderBadges()
+    return
+  }
+
+  let handleRow: HTMLElement | null = handleSpan.parentElement
+  while (
+    handleRow &&
+    handleRow !== profile.root &&
+    profile.root.contains(handleRow) &&
+    (handleRow.tagName === 'A' || handleRow.querySelector('h1, .xf-profile-name-actions'))
+  ) {
+    handleRow = handleRow.parentElement
+  }
+  if (!handleRow || handleRow === profile.root || handleRow.querySelector('h1, .xf-profile-name-actions')) {
+    // 兜底：若主页 DOM 极简（无外层行包装），直接挂在 handleSpan 后面的兄弟位置
+    clearProfileHeaderBadges()
+    return
+  }
+
+  let badge = handleRow.querySelector<HTMLElement>(`.${FOLLOWER_BADGE_CLASS}[${PROFILE_HEADER_BADGE_ATTR}="1"]`)
+  clearProfileHeaderBadges(badge)
+  badge = createOrUpdateBadgeElement(badge, metrics)
+  badge.setAttribute(PROFILE_HEADER_BADGE_ATTR, '1')
+  if (badge.parentElement !== handleRow || handleRow.lastElementChild !== badge) {
+    handleRow.append(badge)
+  }
+}
+
 /**
  * 扫描并为页面所有用户列表卡片和推文作者插入/更新粉丝数徽章
  */
@@ -614,27 +798,35 @@ export async function updateUserFollowerBadges(explicitMode?: UserFollowerCountM
   }
 
   ensureFollowerBadgeStyles()
+  seedCurrentProfileMetrics()
 
   // 1. 用户列表（关注列表、粉丝列表、推荐关注、搜索列表等）
   if (mode === 'all' || mode === 'list') {
     const userCells = document.querySelectorAll<HTMLElement>('[data-testid="UserCell"]')
     userCells.forEach((cell) => processUserCell(cell))
+    for (const row of findXWebFollowRows().keys()) processUserCell(row)
   } else {
     document
       .querySelectorAll(`[data-testid="UserCell"] .${FOLLOWER_BADGE_CLASS}`)
       .forEach((el) => el.remove())
   }
 
-  // 2. 信息流推文作者头部
+  // 2. 信息流推文作者头部与博主主页资料头部
   if (mode === 'all') {
+    processProfileHeader()
     const tweetHeaders = document.querySelectorAll<HTMLElement>(
       'article[data-testid="tweet"] [data-testid="User-Name"]',
     )
     tweetHeaders.forEach((header) => processTweetHeader(header))
+    for (const tweet of findTweets()) {
+      const author = getTweetSection(tweet, 'author')
+      if (author) processTweetHeader(author)
+    }
   } else {
+    clearProfileHeaderBadges()
     document.querySelectorAll('.xf-user-followers-line').forEach((el) => el.remove())
     document
-      .querySelectorAll(`article[data-testid="tweet"] .${FOLLOWER_BADGE_CLASS}`)
+      .querySelectorAll(`:is(${TWEET_SELECTOR}) .${FOLLOWER_BADGE_CLASS}`)
       .forEach((el) => el.remove())
   }
 }

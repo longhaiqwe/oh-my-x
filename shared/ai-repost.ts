@@ -275,11 +275,78 @@ export function resolveChatCompletionsUrl(rawBaseUrl: string): string {
   if (trimmed.endsWith('/chat/completions')) {
     return trimmed
   }
-  // 火山引擎 / OpenRouter / DeepSeek / OpenAI 等若已带 /v1, /v2, /v3, /v4 则直接拼 /chat/completions
-  if (/\/v\d+(?:beta\d*)?$/i.test(trimmed)) {
+  // 火山引擎 / OpenRouter / DeepSeek / OpenAI / Gemini OpenAI 兼容端点等若已带 /v1..v4（含 beta 或 /openai）则直接拼 /chat/completions
+  if (/\/v\d+(?:beta\d*)?(?:\/openai)?$/i.test(trimmed)) {
     return `${trimmed}/chat/completions`
   }
   return `${trimmed}/v1/chat/completions`
+}
+
+/**
+ * 将用户填写的 Base URL 归一化为标准的 OpenAI 兼容 /models 接口地址
+ */
+export function resolveModelsUrl(rawBaseUrl: string): string {
+  const trimmed = (rawBaseUrl || '').trim().replace(/\/+$/, '')
+  if (!trimmed) {
+    return 'https://api.openai.com/v1/models'
+  }
+  if (/\/models$/i.test(trimmed)) {
+    return trimmed
+  }
+  return resolveChatCompletionsUrl(trimmed).replace(/\/chat\/completions$/i, '/models')
+}
+
+function isGeminiApiHost(endpoint?: string): boolean {
+  if (!endpoint) return false
+  try {
+    return new URL(endpoint).hostname.toLowerCase() === 'generativelanguage.googleapis.com'
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 解析 /models 接口返回的可用模型 ID 列表（兼容 OpenAI data、Ollama / Google models、纯数组）
+ */
+export function parseAiModelList(raw: unknown, endpoint?: string): string[] {
+  const isGemini = isGeminiApiHost(endpoint)
+  let entries: unknown[] = []
+  let fromModelsField = false
+
+  if (Array.isArray(raw)) {
+    entries = raw
+  } else if (raw && typeof raw === 'object') {
+    const obj = raw as { data?: unknown; models?: unknown }
+    if (Array.isArray(obj.data)) {
+      entries = obj.data
+    } else if (Array.isArray(obj.models)) {
+      entries = obj.models
+      fromModelsField = true
+    }
+  }
+
+  const seen = new Set<string>()
+  const models: string[] = []
+  for (const entry of entries) {
+    let rawId = ''
+    if (typeof entry === 'string') {
+      rawId = entry
+    } else if (entry && typeof entry === 'object') {
+      const item = entry as { id?: unknown; name?: unknown }
+      if (typeof item.id === 'string') rawId = item.id
+      else if (typeof item.name === 'string') rawId = item.name
+    }
+    let id = rawId.trim()
+    if (!id) continue
+    if (isGemini || fromModelsField) {
+      id = id.replace(/^models\//i, '')
+    }
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    models.push(id)
+  }
+
+  return models.sort((a, b) => a.localeCompare(b))
 }
 
 /**

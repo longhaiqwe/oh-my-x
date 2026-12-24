@@ -1,3 +1,4 @@
+import { getTweetSection } from '../../shared/x-dom'
 import { HIDDEN_BY_ATTR, PROCESSED_ATTR, SCORE_ATTR, STATE_ATTR } from './dom-attrs'
 
 export function removeAllReplacements(article: HTMLElement) {
@@ -38,7 +39,7 @@ export function applyAllow(article: HTMLElement) {
   article.querySelectorAll('.x-focus-spam-placeholder').forEach((el) => el.remove())
   removeAllReplacements(article)
   article.style.display = ''
-  const textEl = article.querySelector<HTMLElement>('[data-testid="tweetText"]')
+  const textEl = getTweetSection(article, 'text') || article.querySelector<HTMLElement>('[data-testid="tweetText"]')
   if (textEl) textEl.style.display = ''
   const media = article.querySelector<HTMLElement>('[data-testid="tweetPhoto"], [data-testid="videoPlayer"], [data-testid="card.wrapper"]')
   if (media) media.style.display = ''
@@ -50,7 +51,7 @@ export function resetArticleSpamState(article: HTMLElement) {
   article.removeAttribute(SCORE_ATTR)
   article.removeAttribute(PROCESSED_ATTR)
   article.style.display = ''
-  const textEl = article.querySelector<HTMLElement>('[data-testid="tweetText"]')
+  const textEl = getTweetSection(article, 'text') || article.querySelector<HTMLElement>('[data-testid="tweetText"]')
   if (textEl) textEl.style.display = ''
   const media = article.querySelector<HTMLElement>('[data-testid="tweetPhoto"], [data-testid="videoPlayer"], [data-testid="card.wrapper"]')
   if (media) media.style.display = ''

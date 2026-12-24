@@ -1,3 +1,4 @@
+import { MAIN_SELECTOR, NAV_SELECTOR, SIDEBAR_SELECTOR, TWEET_SELECTOR, X_WEB_COMPOSER, X_WEB_FRAME, X_WEB_HEADER, X_WEB_NAV } from '../shared/x-dom'
 import { initNotificationCards, prepareNotificationCards } from './features/notification-cards'
 import { initGifClipboardPaste } from './features/gif-clipboard'
 import { runDynamicFeatures, type DynamicFeatureScope } from './features/dynamic'
@@ -33,9 +34,10 @@ function addMutationObserver() {
   const observer = new MutationObserver((mutations) => {
     // 先同步准备通知视图，避免 50ms 通用队列与后台读取期间露出原始列表。
     prepareNotificationCards()
-    if (!mutations.length || isMutationSkippable(mutations)) return
+    const routeChanged = window.location.pathname !== lastPathname
+    if (!routeChanged && (!mutations.length || isMutationSkippable(mutations))) return
     const scopes = getDynamicFeatureScopes(mutations)
-    if (window.location.pathname !== lastPathname) {
+    if (routeChanged) {
       lastPathname = window.location.pathname
       savePrecomposeUrl()
       onTranslateRouteChange()
@@ -44,17 +46,18 @@ function addMutationObserver() {
     if (scopes.size > 0) runDynamicFeatures(undefined, scopes)
   })
 
-  observer.observe(document, { childList: true, subtree: true })
+  observer.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-href', 'aria-labelledby', 'data-theme'] })
 }
 
 export function getDynamicFeatureScopes(mutations: MutationRecord[]): Set<DynamicFeatureScope> {
   const scopes = new Set<DynamicFeatureScope>()
-  const tweetSelector = 'article[data-testid="tweet"], [data-testid="twitterArticleReadView"], [data-testid="UserCell"], [data-testid="HoverCard"]'
+  const tweetSelector = `${TWEET_SELECTOR}, ${X_WEB_HEADER}, [data-base-ui-portal], [data-article-part], [data-testid="twitterArticleReadView"], [data-testid="UserCell"], [data-testid="HoverCard"]`
   const inspect = (node: Node, includeDescendants: boolean) => {
     const el = node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement
     if (!el) return
     const contains = (selector: string) => includeDescendants && Boolean(el.querySelector(selector))
-    if (el.closest(tweetSelector) || contains(tweetSelector)) {
+    const tablist = '[data-app-frame] main [role="tablist"]'
+    if (el.closest(tweetSelector) || contains(tweetSelector) || el.closest(tablist) || contains(tablist)) {
       scopes.add('tweet')
     }
     if (el.closest('[data-testid="UserName"]') || contains('[data-testid="UserName"]')) scopes.add('tweet')
@@ -66,11 +69,24 @@ export function getDynamicFeatureScopes(mutations: MutationRecord[]): Set<Dynami
       scopes.add('scheduled')
     }
     const inlineComposerSelector = '[data-xf-inline-composer], [data-testid^="tweetTextarea"], [data-testid="toolBar"], [data-testid="tweetButtonInline"], [data-testid="attachments"], [data-testid="dm-composer-form"], [data-testid="dm-composer-textarea"], [data-testid="xchatEmbedRoute"]'
-    if (el.closest(inlineComposerSelector) || contains(inlineComposerSelector)) scopes.add('composer')
+    if (el.closest(inlineComposerSelector) || contains(inlineComposerSelector) || el.closest(X_WEB_COMPOSER) || contains(X_WEB_COMPOSER)) scopes.add('composer')
     if (el.closest('article[data-testid="notification"]') || contains('article[data-testid="notification"]')) scopes.add('notifications')
-    if (el.closest('nav[role="navigation"]') || contains('nav[role="navigation"]')) {
+    const navSelector = `${NAV_SELECTOR}, ${X_WEB_NAV}`
+    if (el.closest(navSelector) || contains(navSelector)) {
       scopes.add('navigation')
     }
+    if (el.closest('[role="menu"]') || contains('[role="menu"]')) {
+      scopes.add('tweet')
+      scopes.add('navigation')
+    }
+    if (el.closest(SIDEBAR_SELECTOR) || contains(SIDEBAR_SELECTOR)) scopes.add('scheduled')
+    if (location.pathname.startsWith('/search') && el.closest(MAIN_SELECTOR)) scopes.add('tweet')
+    if (/\/(?:following|followers|verified_followers)\/?$/.test(location.pathname) && el.closest(MAIN_SELECTOR)) scopes.add('tweet')
+    if (/^\/[A-Za-z0-9_]{1,15}(?:\/(?:with_replies|reposts|media|highlights|articles|likes))?\/?$/.test(location.pathname) && el.closest(MAIN_SELECTOR)) scopes.add('tweet')
+    if (location.pathname.startsWith('/compose/post/unsent') && (el.closest('[role="dialog"], main') || contains('[role="dialog"]'))) scopes.add('scheduled')
+    if (el.matches('html[data-theme]') || el.matches(X_WEB_FRAME) || contains(X_WEB_FRAME)) scopes.add('all')
+    if (location.pathname.startsWith('/notifications') && el.closest(MAIN_SELECTOR)) scopes.add('notifications')
+    if (/^\/i\/chat(?:\/|$)/.test(location.pathname) && (el.closest('main form') || contains('main form'))) scopes.add('composer')
     if (el.closest('[data-testid="unsentTweet"]') || contains('[data-testid="unsentTweet"]')) {
       scopes.add('scheduled')
     }

@@ -1,6 +1,8 @@
 import {
+  OPENROUTER_NEMOTRON_MODEL,
   toPublicTranslateConfig,
   translationEngineModelKey,
+  type ASRProvider,
   type SubtitleCacheMetadata,
   type SubtitleCacheRecord,
   type SubtitleItem,
@@ -13,6 +15,8 @@ import {
   asrPermissionOrigin,
   requestAudioTranscription,
   requestTweetTranscription,
+  testAsrConnection,
+  type AsrTestResult,
   type AudioTranscriptionPayload,
   type TweetTranscriptionResult,
 } from './transcription-api'
@@ -21,12 +25,14 @@ import {
   type TranscriptionResponse,
 } from './transcription'
 import {
+  isUsableTranslation,
   requestBatchTranslation,
   requestSubtitleTranslation,
   requestTweetTranslation,
 } from './translation-api'
 import { generateTweetCacheKey } from './tweet-text'
 import { requestSentenceSegmentation } from './segmentation-api'
+import { isTranslateLangCode } from '../settings'
 import { aiPermissionOrigin } from '../ai-request'
 
 export interface TranslateBackgroundMessage {
@@ -35,11 +41,18 @@ export interface TranslateBackgroundMessage {
     tweetId?: string
     articleId?: string
     draft?: XArticleDraftRecord
+    asrConfig?: {
+      provider?: ASRProvider
+      apiKey?: string
+      apiHost?: string
+      model?: string
+    }
     audioBase64?: string
     mimeType?: string
     items?: SubtitleItem[]
     text?: string
     texts?: string[]
+    targetLang?: string
     skipCache?: boolean
     maxDisplayWeight?: number
     videoId?: string
@@ -60,6 +73,7 @@ export interface TranslateMessageDependencies {
     tweetId: string,
     config: TranslateUserConfig,
   ) => Promise<TweetTranscriptionResult>
+  testAsr?: (config: TranslateUserConfig) => Promise<AsrTestResult>
   translateSubtitles: (
     items: SubtitleItem[],
     config: TranslateUserConfig,
@@ -112,6 +126,7 @@ export const HANDLED_TRANSLATE_MESSAGE_TYPES = new Set<string>([
   TRANSLATE_MSG.SAVE_ARTICLE_DRAFT,
   TRANSLATE_MSG.DELETE_ARTICLE_DRAFT,
   TRANSLATE_MSG.TEST_TRANSLATION,
+  TRANSLATE_MSG.TEST_ASR,
 ])
 
 export function isTranslateBackgroundMessage(type: unknown): type is string {
@@ -125,6 +140,7 @@ export function createDefaultTranslateDependencies(
     getConfig: () => TranslateStorageService.getConfig(),
     transcribeAudio: (payload, config) => requestAudioTranscription(payload, config),
     transcribeTweet: (tweetId, config) => requestTweetTranscription(tweetId, config),
+    testAsr: (config) => testAsrConnection(config),
     translateSubtitles: (items, config) => requestSubtitleTranslation(items, config),
     translateTweetText: (text, config) => requestTweetTranslation(text, config),
     translateBatchText: (texts, config) => requestBatchTranslation(texts, config),
@@ -255,6 +271,34 @@ export async function handleTranslateBackgroundMessage(
       return { ok: true, data: { translation, model: config.model } }
     }
 
+    if (message.type === TRANSLATE_MSG.TEST_ASR) {
+      const override = message.payload?.asrConfig
+      let effectiveConfig = config
+      if (override && typeof override === 'object') {
+        const effectiveProvider: ASRProvider =
+          override.provider === 'openai' || override.provider === 'openrouter'
+            ? override.provider
+            : 'groq'
+        const defaultModel = effectiveProvider === 'openrouter'
+          ? OPENROUTER_NEMOTRON_MODEL
+          : effectiveProvider === 'openai'
+            ? 'whisper-1'
+            : 'whisper-large-v3-turbo'
+        effectiveConfig = {
+          ...config,
+          asrProvider: effectiveProvider,
+          asrApiKey: String(override.apiKey ?? '').trim(),
+          asrApiKeyProvider: effectiveProvider,
+          asrApiHost: effectiveProvider === 'openrouter' ? '' : String(override.apiHost ?? '').trim(),
+          asrModel: String(override.model ?? '').trim() || defaultModel,
+        }
+      }
+      await ensureAsrPermission(effectiveConfig, dependencies)
+      const testAsr = dependencies.testAsr || DEFAULT_DEPENDENCIES.testAsr!
+      const result = await testAsr(effectiveConfig)
+      return { ok: true, data: result }
+    }
+
     if (message.type === TRANSLATE_MSG.TRANSLATE_SUBTITLES) {
       const items = message.payload?.items
       if (!Array.isArray(items)) throw new Error('字幕数据为空')
@@ -294,7 +338,11 @@ export async function handleTranslateBackgroundMessage(
         return { ok: true, data: { translations: [] } }
       }
       const skipCache = Boolean(message.payload?.skipCache)
-      const engineModelKey = translationEngineModelKey(config)
+      const payloadTargetLang = message.payload?.targetLang
+      const effectiveConfig: TranslateUserConfig = isTranslateLangCode(payloadTargetLang)
+        ? { ...config, targetLang: payloadTargetLang }
+        : config
+      const engineModelKey = translationEngineModelKey(effectiveConfig)
 
       const results: string[] = new Array(rawTexts.length)
       const entries = await Promise.all(rawTexts.map(async (text, index) => {
@@ -302,10 +350,10 @@ export async function handleTranslateBackgroundMessage(
           results[index] = text || ''
           return null
         }
-        const cacheKey = generateTweetCacheKey(text, undefined, engineModelKey, config.targetLang)
+        const cacheKey = generateTweetCacheKey(text, undefined, engineModelKey, effectiveConfig.targetLang)
         if (!skipCache) {
           const cached = await dependencies.getTweetTranslation(cacheKey)
-          if (cached) {
+          if (cached && isUsableTranslation(text, cached, effectiveConfig.targetLang)) {
             results[index] = cached
             return null
           }
@@ -315,16 +363,19 @@ export async function handleTranslateBackgroundMessage(
       const missing = entries.filter((entry) => entry !== null)
 
       if (missing.length > 0) {
-        await ensureAiPermission(config, dependencies)
+        await ensureAiPermission(effectiveConfig, dependencies)
         const translatedList = await dependencies.translateBatchText(
           missing.map((entry) => entry.text),
-          config,
+          effectiveConfig,
         )
         await Promise.all(missing.map(async (entry, index) => {
-          const translated = translatedList[index] || entry.text
-          results[entry.index] = translated
-          if (translated) {
-            await dependencies.setTweetTranslation(entry.cacheKey, translated)
+          const candidate = translatedList[index] || ''
+          const usable = isUsableTranslation(entry.text, candidate, effectiveConfig.targetLang)
+          if (usable) {
+            results[entry.index] = candidate
+            await dependencies.setTweetTranslation(entry.cacheKey, candidate)
+          } else {
+            results[entry.index] = ''
           }
         }))
       }

@@ -2,6 +2,8 @@
 import { getXFontFamily } from './xTypography'
 
 export function findNavTextNode(entry: HTMLElement): { container: HTMLElement; textSpan: HTMLElement } | null {
+  const label = entry.querySelector<HTMLElement>('[data-label]')
+  if (label) return { container: label, textSpan: label.querySelector('span') || label }
   const spans = Array.from(entry.querySelectorAll('span')).filter(
     (s) => !s.closest('svg') && (s.textContent?.trim().length ?? 0) > 0,
   )
@@ -45,8 +47,8 @@ export function isNavExpanded(refLink: HTMLElement): boolean {
   if (ss.display === 'none' || ss.visibility === 'hidden') return false
 
   // 文字未被隐藏时，再检查侧边栏真实容器宽度（展开时约为 275px，收起时约为 68px ~ 88px）
-  const banner = document.querySelector('header[role="banner"]') as HTMLElement | null
-  const nav = (banner?.querySelector('nav[role="navigation"]') || document.querySelector('nav[role="navigation"]')) as HTMLElement | null
+  const banner = document.querySelector('header[role="banner"], [data-app-frame-nav]') as HTMLElement | null
+  const nav = (banner?.querySelector('nav[role="navigation"], nav') || document.querySelector('nav[role="navigation"], [data-app-frame-nav] nav')) as HTMLElement | null
   const sidebarWidth =
     (banner ? banner.getBoundingClientRect().width || parseFloat(banner.style.width || '0') : 0) ||
     (nav ? nav.getBoundingClientRect().width || parseFloat(nav.style.width || '0') : 0)
@@ -95,6 +97,69 @@ export function stripNavBadges(entry: HTMLElement) {
   })
 }
 
+/** 替换克隆入口的图标：保留主 SVG 并清除激活态隐藏类，移除 x-web 叠层多余图标 */
+export function replaceNavEntryIcon(
+  entry: HTMLElement,
+  viewBox: string,
+  innerHTML: string,
+  attrs?: Record<string, string>,
+) {
+  const svgs = Array.from(entry.querySelectorAll('svg'))
+  const primary = svgs[0]
+  if (!primary) return
+  primary.removeAttribute('data-icon')
+  primary.setAttribute('viewBox', viewBox)
+  if (attrs) {
+    for (const [key, value] of Object.entries(attrs)) {
+      primary.setAttribute(key, value)
+    }
+  }
+  primary.innerHTML = innerHTML
+  primary.classList.remove('opacity-0')
+  for (let node: HTMLElement | null = primary.parentElement; node && node !== entry; node = node.parentElement) {
+    node.classList.remove('opacity-0')
+  }
+  for (const extra of svgs.slice(1)) {
+    const wrapper = extra.parentElement
+    if (wrapper && wrapper !== entry && wrapper.tagName === 'SPAN' && wrapper.children.length === 1) {
+      wrapper.remove()
+    } else {
+      extra.remove()
+    }
+  }
+}
+
+function resolveNativeNavTextStyle(
+  entry: HTMLElement,
+  refLink: HTMLElement | null,
+  isXWebNav: boolean,
+): { fontFamily: string; fontSize: string; inactiveWeight: string } {
+  const nav = entry.closest('nav') || refLink?.closest('nav')
+  const nativeItem = nav
+    ? Array.from(nav.querySelectorAll<HTMLElement>(':scope > *')).find(
+      (el) =>
+        !el.classList.contains('xf-sidebar-button') &&
+        el.getAttribute('aria-current') !== 'page' &&
+        Boolean(findNavTextNode(el)),
+    ) ?? refLink
+    : refLink
+  const nativeSpan = nativeItem ? findNavTextNode(nativeItem)?.textSpan ?? null : null
+  const fontFamily = getXFontFamily(nativeSpan)
+  let fontSize = ''
+  let inactiveWeight = isXWebNav ? '500' : '400'
+  if (nativeSpan && typeof window !== 'undefined' && window.getComputedStyle) {
+    const cs = window.getComputedStyle(nativeSpan)
+    if (cs.fontSize && /^\d+(?:\.\d+)?px$/.test(cs.fontSize)) {
+      fontSize = cs.fontSize
+    }
+    const weightNum = Number(cs.fontWeight)
+    if (Number.isFinite(weightNum) && weightNum > 0 && weightNum < 600) {
+      inactiveWeight = String(weightNum)
+    }
+  }
+  return { fontFamily, fontSize, inactiveWeight }
+}
+
 export function syncNavEntryLayout(
   entry: HTMLElement,
   expanded: boolean,
@@ -102,10 +167,19 @@ export function syncNavEntryLayout(
   label: string,
   active = false,
 ) {
-  entry.style.display = 'flex'
-  entry.style.flexDirection = 'column'
-  entry.style.width = '100%'
-  entry.style.alignItems = resolveNavEntryAlign(refLink, expanded)
+  const isXWebNav = Boolean(entry.closest('[data-app-frame-nav]') || refLink?.closest('[data-app-frame-nav]'))
+  if (isXWebNav) {
+    // x-web 原生导航项本身是行方向 flex，不覆盖其方向/宽度/对齐以保持与原生项一致
+    entry.style.removeProperty('display')
+    entry.style.removeProperty('flex-direction')
+    entry.style.removeProperty('width')
+    entry.style.removeProperty('align-items')
+  } else {
+    entry.style.display = 'flex'
+    entry.style.flexDirection = 'column'
+    entry.style.width = '100%'
+    entry.style.alignItems = resolveNavEntryAlign(refLink, expanded)
+  }
   entry.setAttribute('data-xf-mode', expanded ? 'expanded' : 'collapsed')
 
   const pill = entry.firstElementChild as HTMLElement | null
@@ -129,8 +203,14 @@ export function syncNavEntryLayout(
       textInfo.container.style.visibility = ''
       // 文字相同时不重写：重写会换掉文字节点，触发页面变化监听再跑一轮
       if (textInfo.textSpan.textContent !== label) textInfo.textSpan.textContent = label
-      textInfo.textSpan.style.fontFamily = getXFontFamily(refLink ? findNavTextNode(refLink)?.textSpan : null)
-      textInfo.textSpan.style.fontWeight = active ? '700' : '400'
+      if (textInfo.textSpan.hasAttribute('data-label') && textInfo.textSpan.getAttribute('data-label') !== label) {
+        textInfo.textSpan.setAttribute('data-label', label)
+      }
+      if (!active) textInfo.textSpan.classList.remove('font-bold')
+      const nativeStyle = resolveNativeNavTextStyle(entry, refLink, isXWebNav)
+      textInfo.textSpan.style.fontFamily = nativeStyle.fontFamily
+      if (nativeStyle.fontSize) textInfo.textSpan.style.fontSize = nativeStyle.fontSize
+      textInfo.textSpan.style.fontWeight = active ? '700' : nativeStyle.inactiveWeight
     } else {
       textInfo.container.style.display = 'none'
     }

@@ -13,6 +13,7 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 
 it.each([
   ['https://AI.example/v1/chat/completions', 'https://ai.example/*'],
+  ['https://generativelanguage.googleapis.com/v1beta/openai', 'https://generativelanguage.googleapis.com/*'],
   ['http://localhost:11434/v1', 'http://localhost/*'],
   ['http://127.0.0.1:8000/v1', 'http://127.0.0.1/*'],
   ['http://127.0.0.1:8317', 'http://127.0.0.1/*'],

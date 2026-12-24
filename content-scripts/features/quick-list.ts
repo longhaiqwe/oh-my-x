@@ -1,3 +1,5 @@
+import { findHoverCards, MAIN_SELECTOR } from '../../shared/x-dom'
+import { userMetricsMemory } from './user-followers'
 import { placeProfileAction, cleanupProfileActions, getCurrentProfileActionTarget } from '../utilities/profileActions'
 import {
   KeyQuickListAdderEnabled,
@@ -14,7 +16,7 @@ import {
 } from '../../shared/quick-list'
 import { getStorage, setStorage } from '../utilities/storage'
 import { ACCENT, ACCENT_TEXT, getThemeColors } from '../utilities/colors'
-import { isNavExpanded, stripNavBadges, syncNavEntryLayout } from '../utilities/navEntry'
+import { isNavExpanded, replaceNavEntryIcon, stripNavBadges, syncNavEntryLayout } from '../utilities/navEntry'
 import { t } from '../../shared/i18n'
 import { errorText } from '../../shared/errors'
 import { getXFontFamily } from '../utilities/xTypography'
@@ -535,7 +537,8 @@ function injectListButton(root: Element, handle: string, followBtn: Element | nu
   btn.addEventListener('click', (e) => {
     e.preventDefault()
     e.stopPropagation()
-    const currentUserId = extractUserIdFromCard(root, followBtn)
+    const source = root.closest('[data-testid="HoverCard"], [data-base-ui-focusable]') || root.closest(MAIN_SELECTOR) || root
+    const currentUserId = extractUserIdFromCard(root, followBtn) || extractUserIdFromCard(source, followBtn) || userMetricsMemory[handle.toLowerCase()]?.restId || null
     void toggleQuickListMenu(btn, handle, currentUserId)
   })
   placeProfileAction(root, handle, btn, 1)
@@ -550,7 +553,7 @@ export function scanAndInjectHoverCards(enabled = true) {
     return
   }
   ensureStyles()
-  document.querySelectorAll('div[data-testid="HoverCard"]').forEach(card => {
+  findHoverCards().forEach(card => {
     const handle = extractHandleFromCard(card)
     if (handle) injectListButton(card, handle, card.querySelector('[data-testid$="-unfollow"], [data-testid$="-follow"]'))
   })
@@ -560,7 +563,7 @@ export function scanAndInjectHoverCards(enabled = true) {
       .find(el => !el.closest('article, [data-testid="HoverCard"]')) || null
     injectListButton(profile.root, profile.handle, follow)
   } else {
-    const primary = document.querySelector('[data-testid="primaryColumn"]')
+    const primary = document.querySelector(MAIN_SELECTOR)
     primary?.querySelectorAll(`.${BTN_CLASS}`).forEach(button => button.remove())
     if (primary) cleanupProfileActions(primary)
   }
@@ -868,11 +871,7 @@ function createQuickListNavNode(
   stripNavBadges(newNode)
 
   // 替换为标准的 List 图标（内部居中 viewBox 0 0 24 24）
-  const svg = newNode.querySelector('svg')
-  if (svg) {
-    svg.setAttribute('viewBox', '0 0 24 24')
-    svg.innerHTML = LIST_ICON_SVG_INNER
-  }
+  replaceNavEntryIcon(newNode, '0 0 24 24', LIST_ICON_SVG_INNER)
 
   // 同步排版与展开/收起模式
   syncNavEntryLayout(newNode, expanded, refNode, t('qlPage.myLists'))
@@ -906,7 +905,7 @@ export function placeNavEntry(nav: Element, homeLink: Element, entry: HTMLElemen
     nav.querySelector('a[data-testid="AppTabBar_DirectMessage_Link"]') ||
     nav.querySelector('a[href*="grok"]') ||
     nav.querySelector('a[href*="bookmarks"]') ||
-    nav.querySelector('a[data-testid="AppTabBar_Profile_Link"]') ||
+    nav.querySelector('a[data-testid="AppTabBar_Profile_Link"], a:has([data-icon="icon-person"])') ||
     (homeLink.nextElementSibling === entry ? entry.nextElementSibling : homeLink.nextElementSibling) ||
     homeLink
 
@@ -930,11 +929,11 @@ export function ensureQuickListNavEntry(enabled = true, position = 'top') {
 
   const nav =
     document.querySelector('header[role="banner"] nav[role="navigation"]') ||
-    document.querySelector('nav[role="navigation"]')
+    document.querySelector('nav[role="navigation"], [data-app-frame-nav] nav')
   if (!nav) return
 
   const homeLink = (nav.querySelector('a[data-testid="AppTabBar_Home_Link"]') ||
-    nav.querySelector('a[role="link"][href="/home"]')) as HTMLAnchorElement | null
+    nav.querySelector('a[href="/home"]')) as HTMLAnchorElement | null
   if (!homeLink) return
 
   const isExpandedNow = isNavExpanded(homeLink)

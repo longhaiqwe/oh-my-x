@@ -12,6 +12,34 @@ export interface UserMetrics {
 }
 
 /**
+ * 解析中英文紧凑计数文案（如 "2,090 关注者"、"1.2万"、"3.5K"、"2.4亿"），失败返回 null
+ */
+export function parseCompactCount(str: string): number | null {
+  if (!str) return null
+  const match = str.match(/([\d.,]+\s*[亿万WwKkMmBb]?)/)
+  if (!match) return null
+  const clean = match[1].replace(/,/g, '').trim()
+
+  const yiMatch = clean.match(/^([\d.]+)\s*亿$/i)
+  if (yiMatch) return Math.round(parseFloat(yiMatch[1]) * 100000000)
+
+  const wanMatch = clean.match(/^([\d.]+)\s*(?:万|W|w)$/i)
+  if (wanMatch) return Math.round(parseFloat(wanMatch[1]) * 10000)
+
+  const bMatch = clean.match(/^([\d.]+)\s*B$/i)
+  if (bMatch) return Math.round(parseFloat(bMatch[1]) * 1000000000)
+
+  const mMatch = clean.match(/^([\d.]+)\s*M$/i)
+  if (mMatch) return Math.round(parseFloat(mMatch[1]) * 1000000)
+
+  const kMatch = clean.match(/^([\d.]+)\s*K$/i)
+  if (kMatch) return Math.round(parseFloat(kMatch[1]) * 1000)
+
+  const n = parseFloat(clean)
+  return Number.isFinite(n) && n >= 0 ? Math.round(n) : null
+}
+
+/**
  * 判断 URL 是否可能包含用户或推文的 GraphQL / REST 数据响应
  */
 export function isUserOrTimelineUrl(url: string): boolean {

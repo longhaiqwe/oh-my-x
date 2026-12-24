@@ -4,6 +4,7 @@
 // - 令牌来源：全部使用 entrypoints/popup/theme.css 语义变量（bg-sunken-bg / border-border-strong / bg-accent-subtle / text-accent-subtle-text / text-warning / text-danger / text-success），字重仅 400/600。
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { getStorage, setStorage } from '../../../../content-scripts/utilities/storage'
+import { TranslateExtensionClient } from '../../../../shared/translate/extension-client'
 import { asrPermissionOrigin } from '../../../../shared/translate/transcription-api'
 import {
   OPENROUTER_ASR_MODELS,
@@ -36,6 +37,7 @@ const model = ref(String(defaultPreferences[KeyAsrModel]))
 const chunkSeconds = ref(Number(defaultPreferences[KeyAsrChunkSeconds]))
 const showApiKey = ref(false)
 const saving = ref(false)
+const testing = ref(false)
 const statusText = ref('')
 const statusIsError = ref(false)
 let noticeTimer: ReturnType<typeof setTimeout> | null = null
@@ -89,7 +91,7 @@ function showNotice(msg: string, isError = false) {
   if (noticeTimer) clearTimeout(noticeTimer)
   noticeTimer = setTimeout(() => {
     statusText.value = ''
-  }, 3200)
+  }, isError ? 6000 : 3200)
 }
 
 function defaultModelFor(next: ASRProvider): string {
@@ -112,8 +114,28 @@ function onOpenRouterModelChange(event: Event) {
   chunkSeconds.value = nextModel === OPENROUTER_NEMOTRON_MODEL ? 5 : 12
 }
 
+async function persistConfig(trimmedKey: string): Promise<{ ok: boolean; finalModel: string; finalHost: string }> {
+  const normalizedChunk = Math.min(30, Math.max(5, Math.round(Number(chunkSeconds.value) || 12)))
+  chunkSeconds.value = normalizedChunk
+  const finalModel = model.value.trim() || defaultModelFor(provider.value)
+  model.value = finalModel
+  const finalHost = provider.value === 'openrouter' ? '' : apiHost.value.trim()
+  apiHost.value = finalHost
+
+  const saved = await setStorage({
+    [KeyAsrProvider]: provider.value,
+    [KeyAsrApiKey]: trimmedKey,
+    [KeyAsrApiKeyProvider]: provider.value,
+    [KeyAsrApiHost]: finalHost,
+    [KeyAsrModel]: finalModel,
+    [KeyAsrChunkSeconds]: normalizedChunk,
+  })
+  if (saved) savedKeyProvider.value = provider.value
+  return { ok: saved, finalModel, finalHost }
+}
+
 async function authorizeAndSave() {
-  if (saving.value) return
+  if (saving.value || testing.value) return
   const trimmedKey = apiKey.value.trim()
   if (!trimmedKey) {
     showNotice(t('asr.needKey'), true)
@@ -141,31 +163,67 @@ async function authorizeAndSave() {
       return
     }
 
-    const normalizedChunk = Math.min(30, Math.max(5, Math.round(Number(chunkSeconds.value) || 12)))
-    chunkSeconds.value = normalizedChunk
-    const finalModel = model.value.trim() || defaultModelFor(provider.value)
-    model.value = finalModel
-    const finalHost = provider.value === 'openrouter' ? '' : apiHost.value.trim()
-    apiHost.value = finalHost
-
-    const saved = await setStorage({
-      [KeyAsrProvider]: provider.value,
-      [KeyAsrApiKey]: trimmedKey,
-      [KeyAsrApiKeyProvider]: provider.value,
-      [KeyAsrApiHost]: finalHost,
-      [KeyAsrModel]: finalModel,
-      [KeyAsrChunkSeconds]: normalizedChunk,
-    })
-    if (!saved) {
+    const { ok } = await persistConfig(trimmedKey)
+    if (!ok) {
       showNotice(t('asr.saveFailed'), true)
       return
     }
-    savedKeyProvider.value = provider.value
     showNotice(t('asr.saved'))
   } catch (error) {
     showNotice(error instanceof Error ? error.message : t('asr.saveFailed'), true)
   } finally {
     saving.value = false
+  }
+}
+
+async function testConnection() {
+  if (testing.value || saving.value) return
+  const trimmedKey = apiKey.value.trim()
+  if (!trimmedKey) {
+    showNotice(t('asr.needKey'), true)
+    return
+  }
+
+  const finalHost = provider.value === 'openrouter' ? '' : apiHost.value.trim()
+  let origin: string
+  try {
+    origin = asrPermissionOrigin(provider.value, finalHost)
+  } catch (error) {
+    showNotice(error instanceof Error ? error.message : t('asr.notGranted'), true)
+    return
+  }
+
+  testing.value = true
+  statusText.value = ''
+  statusIsError.value = false
+
+  try {
+    // 必须作为点击事件后的首个异步调用以保留用户手势
+    const requestPermission = browser.permissions?.request
+    const granted = requestPermission ? await requestPermission({ origins: [origin] }) : true
+    if (!granted) {
+      showNotice(t('asr.notGranted'), true)
+      return
+    }
+
+    const finalModel = model.value.trim() || defaultModelFor(provider.value)
+    const result = await TranslateExtensionClient.testAsrConnection({
+      provider: provider.value,
+      apiKey: trimmedKey,
+      apiHost: finalHost,
+      model: finalModel,
+    })
+    const { ok } = await persistConfig(trimmedKey)
+    if (!ok) {
+      showNotice(t('asr.saveFailed'), true)
+      return
+    }
+    showNotice(t('asr.testSuccess', { model: result.model || finalModel, ms: result.durationMs }))
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    showNotice(t('asr.testFailed', { error: message }), true)
+  } finally {
+    testing.value = false
   }
 }
 
@@ -333,11 +391,20 @@ onBeforeUnmount(() => {
       <div class="flex flex-wrap items-center gap-3 pt-1">
         <button
           type="button"
-          :disabled="saving"
+          :disabled="saving || testing"
           class="h-8 px-3 rounded-control text-xs font-semibold whitespace-nowrap bg-accent text-on-accent hover:bg-accent-hover disabled:opacity-50 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
           @click="authorizeAndSave"
         >
           {{ saving ? t('asr.saving') : t('asr.saveAndAuthorize') }}
+        </button>
+        <button
+          type="button"
+          data-action="test-asr"
+          :disabled="saving || testing"
+          class="h-8 px-3 rounded-control text-xs font-semibold whitespace-nowrap border border-border-strong bg-sunken-bg text-secondary-text hover:text-text hover:border-accent disabled:opacity-50 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent-ring"
+          @click="testConnection"
+        >
+          {{ testing ? t('asr.testing') : t('asr.test') }}
         </button>
         <span
           v-if="statusText"

@@ -32,6 +32,8 @@ export function hasUsableSubtitleTranslation(
 }
 
 export class TranslationService {
+  static lastErrorMessage = ''
+
   private static async translateBatch(
     items: SubtitleItem[],
     config: PublicTranslateConfig,
@@ -81,6 +83,8 @@ export class TranslationService {
     }
 
     if (pendingIndices.length > 0) {
+      const msg = lastError instanceof Error ? lastError.message : String(lastError || '')
+      if (msg) this.lastErrorMessage = msg
       console.warn('[oh-my-x] Subtitle translation request failed:', lastError)
     }
     return resolved
@@ -91,6 +95,7 @@ export class TranslationService {
     config: PublicTranslateConfig,
     sendMessage: TranslationMessageSender = defaultTranslateSendMessage,
   ): Promise<SubtitleItem[]> {
+    this.lastErrorMessage = ''
     if (!items.length || !config.autoTranslate) return items
     if (!config.hasApiKey) return items
 

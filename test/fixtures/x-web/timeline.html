@@ -1,0 +1,87 @@
+<div data-app-frame>
+  <div data-app-frame-nav><div class="nav-rail sticky"><nav>
+    <a href="/home" aria-label="Home"><span class="nav-pill"><span class="nav-icon"><span><span class="opacity-0"><svg data-icon="icon-home" viewBox="0 0 24 24"></svg></span><span><svg data-icon="icon-home-fill" viewBox="0 0 24 24"></svg></span></span></span><span class="nav-label-wrap"><span data-label="Home">Home</span></span></span></a>
+    <a href="/example" aria-label="Profile"><span class="nav-pill"><svg data-icon="icon-person" viewBox="0 0 24 24"></svg><span class="nav-label-wrap"><span data-label="Profile">Profile</span></span></span></a>
+  </nav><a href="/compose/post">Post</a></div></div>
+  <main>
+    <div data-page-header>Home</div>
+    <div data-composer="v1">
+      <div class="composer-editor-grid grid w-full grid-cols-1">
+        <div aria-hidden="true"></div>
+        <textarea></textarea>
+      </div>
+      <div class="composer-actions-row mt-3 flex items-center justify-between gap-3">
+        <div class="composer-toolbar-row col-start-1 row-start-1 flex min-w-0 items-center gap-1">
+          <div data-truncated-list="fixture" class="min-w-0 flex-1">
+            <div data-truncator="0"><button type="button" aria-label="更多"><svg data-icon="icon-more"></svg></button></div>
+            <div data-truncated-item="1"><button type="button" aria-label="添加媒体"><svg data-icon="icon-photo"></svg></button></div>
+            <div data-truncated-item="2"><button type="button" aria-label="添加 GIF"><svg data-icon="icon-gif"></svg></button></div>
+            <div data-truncated-item="3"><button type="button" aria-label="添加表情符号"><svg data-icon="icon-emoji-smile"></svg></button></div>
+            <div data-truncated-item="4"><button type="button" aria-label="添加投票"><svg data-icon="icon-poll"></svg></button></div>
+            <div data-truncated-item="5"><button type="button" aria-label="预排期帖子"><svg data-icon="icon-calendar-schedule"></svg></button></div>
+            <div data-truncated-item="6"><button type="button" aria-label="内容披露"><svg data-icon="icon-tag-tilt-right"></svg></button></div>
+            <div data-truncated-item="7"><button type="button" aria-label="添加位置"><svg data-icon="icon-location-pin"></svg></button></div>
+          </div>
+          <div class="composer-scope-group flex shrink-0 items-center gap-1">
+            <button type="button" aria-label="选择受众：每个人"><svg data-icon="icon-megaphone"></svg></button>
+            <button type="button" aria-label="谁可以回复：每个人"><svg data-icon="icon-lock"></svg></button>
+          </div>
+        </div>
+        <button type="submit">Post</button>
+      </div>
+    </div>
+    <div role="article" data-href="/example/status/2000000000000000000"
+         aria-labelledby="post-author post-time post-text post-attachments post-counts">
+      <article role="none">
+        <div id="post-author"><a href="/example">Example</a><span>@example</span></div>
+        <a id="post-time" href="/example/status/2000000000000000000">1h</a>
+        <div id="post-text" lang="en">Hello <img alt="🌱"></div>
+        <div id="post-attachments">
+          <div role="link"><a href="/quoted/status/1000000000000000000">Quoted post</a></div>
+        </div>
+        <div id="post-counts" role="group" aria-label="7 条回复、18 转帖、54 次点赞、81 次收藏" class="-mx-2 flex h-5 min-h-5 w-[calc(100%+16px)] items-center justify-between overflow-visible">
+          <div class="min-w-0 flex-1" data-engagement-action="reply">
+            <button type="button" aria-label="7 条回复。回复" class="group x-engagement-button transition-colors hover:text-brand text-secondary">
+              <span class="x-engagement-pill h-9 px-2.5">
+                <svg viewBox="0 0 24 24" aria-hidden="true"></svg>
+                <span class="inline-flex overflow-hidden"><span class="inline-flex tabular-nums text-subtext2 ps-1"><span class="x-animated-count-visual" dir="ltr">7</span></span></span>
+              </span>
+            </button>
+          </div>
+          <div class="min-w-0 flex-1" data-engagement-action="retweet">
+            <button type="button" aria-label="18 次转帖。已转帖" aria-pressed="true" class="group x-engagement-button transition-colors hover:text-green-500 text-green-500">
+              <span class="x-engagement-pill h-9 px-2.5">
+                <svg viewBox="0 0 24 24" aria-hidden="true"></svg>
+                <span class="inline-flex overflow-hidden"><span class="inline-flex tabular-nums text-subtext2 ps-1"><span class="x-animated-count-visual" dir="ltr">18</span></span></span>
+              </span>
+            </button>
+          </div>
+          <div class="min-w-0 flex-1" data-engagement-action="like">
+            <button type="button" aria-label="54 次点赞。已点赞" aria-pressed="true" class="group x-engagement-button transition-colors hover:text-magenta-500 text-magenta-500">
+              <span class="x-engagement-pill h-9 px-2.5">
+                <svg viewBox="0 0 24 24" aria-hidden="true"></svg>
+                <span class="inline-flex overflow-hidden"><span class="inline-flex tabular-nums text-subtext2 ps-1"><span class="x-animated-count-visual" dir="ltr">54</span></span></span>
+              </span>
+            </button>
+          </div>
+          <div class="flex shrink-0 items-center">
+            <button type="button" aria-label="解释这个帖子" class="group x-engagement-button transition-colors hover:text-primary text-secondary">
+              <span class="x-engagement-pill h-9 w-9 justify-center px-0"><svg viewBox="0 0 24 24" data-icon="icon-logo-grok" aria-hidden="true"></svg></span>
+            </button>
+            <div class="@max-[290px]:hidden">
+              <span class="contents" data-engagement-action="bookmark">
+                <button type="button" aria-label="删除书签" aria-pressed="true" class="group x-engagement-button transition-colors hover:text-brand text-brand">
+                  <span class="x-engagement-pill h-9 w-9 justify-center px-0"><svg viewBox="0 0 24 24" data-icon="icon-bookmark-fill" aria-hidden="true"></svg></span>
+                </button>
+              </span>
+            </div>
+            <button data-engagement-action="share" type="button" aria-label="分享" class="group x-engagement-button transition-colors hover:text-brand text-secondary">
+              <span class="x-engagement-pill h-9 w-9 justify-center px-0"><svg viewBox="0 0 24 24" aria-hidden="true"></svg></span>
+            </button>
+          </div>
+        </div>
+      </article>
+    </div>
+  </main>
+  <aside><div class="h-full w-full"><div></div><div class="aside-stack flex flex-col gap-4"><div class="aside-search-sticky sticky top-0 z-10"><div class="search-pill"><form role="search"></form></div></div><section class="aside-card"><h2>Trends</h2></section></div></div></aside>
+</div>

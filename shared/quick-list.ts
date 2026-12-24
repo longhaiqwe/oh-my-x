@@ -65,6 +65,16 @@ export function extractUserIdFromCard(card: Element, followBtn?: Element | null)
     const mm = tid.match(/^(\d+)-(?:un)?follow$/)
     if (mm) return mm[1]
   }
+
+  const restIdAttr =
+    card.getAttribute('data-xf-rest-id') ||
+    card.querySelector('[data-xf-rest-id]')?.getAttribute('data-xf-rest-id')
+  if (restIdAttr && /^\d+$/.test(restIdAttr)) return restIdAttr
+
+  const bannerImg = card.querySelector<HTMLImageElement>('img[src*="/profile_banners/"]')
+  const bannerMatch = bannerImg?.getAttribute('src')?.match(/\/profile_banners\/(\d+)\//)
+  if (bannerMatch?.[1]) return bannerMatch[1]
+
   return null
 }
 

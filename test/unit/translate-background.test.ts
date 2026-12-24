@@ -8,11 +8,14 @@ import { requestSentenceSegmentation } from '../../shared/translate/segmentation
 import { TranslateStorageService } from '../../shared/translate/storage'
 import {
   asrPermissionOrigin,
+  createAsrTestAudioPayload,
   requestAudioTranscription,
   requestTweetTranscription,
   resolveTranscriptionEndpoint,
+  testAsrConnection,
 } from '../../shared/translate/transcription-api'
 import {
+  isUsableTranslation,
   parseOpenAITranslations,
   requestBatchTranslation,
   requestSubtitleTranslation,
@@ -33,6 +36,7 @@ import {
   KeyAsrApiKeyProvider,
   KeyAsrProvider,
   KeyTranslateModel,
+  KeyTranslateNativeLang,
   KeyTranslateTargetLang,
 } from '../../storage-keys'
 
@@ -60,6 +64,8 @@ describe('translation-api 与 segmentation-api', () => {
   it('规范化聊天接口地址并解析带 think 标签或对象包裹的 JSON 译文', () => {
     expect(resolveOpenAIChatEndpoint('https://api.deepseek.com')).toBe('https://api.deepseek.com/v1/chat/completions')
     expect(resolveOpenAIChatEndpoint('https://api.x.ai/v1/')).toBe('https://api.x.ai/v1/chat/completions')
+    expect(resolveOpenAIChatEndpoint('https://generativelanguage.googleapis.com/v1beta/openai')).toBe('https://generativelanguage.googleapis.com/v1beta/openai/chat/completions')
+    expect(resolveOpenAIChatEndpoint('https://generativelanguage.googleapis.com/v1beta/openai/')).toBe('https://generativelanguage.googleapis.com/v1beta/openai/chat/completions')
     expect(resolveOpenAIChatEndpoint('http://localhost:11434/v1/chat/completions')).toBe('http://localhost:11434/v1/chat/completions')
 
     expect(parseOpenAITranslations('<think>reasoning</think>["你好"]')).toEqual(['你好'])
@@ -113,6 +119,42 @@ describe('translation-api 与 segmentation-api', () => {
     const lines = await requestSentenceSegmentation('Good morning let us begin', makeConfig(), 60, fetcher)
     expect(lines).toEqual(['Good morning.', 'Let us begin.'])
   })
+
+  it('isUsableTranslation 拦截未译回显与短标签，放行有效译文、纯符号和单个裸品牌词', () => {
+    expect(isUsableTranslation('1. How I set up a private tutor', '1. How I set up a private tutor', 'zh-CN')).toBe(false)
+    expect(isUsableTranslation('Prompt:', 'Prompt:', 'zh-CN')).toBe(false)
+    expect(isUsableTranslation('OpenAI', 'OpenAI', 'zh-CN')).toBe(true)
+    expect(isUsableTranslation('12345', '12345', 'zh-CN')).toBe(true)
+    expect(isUsableTranslation('Prompt:', '提示词：', 'zh-CN')).toBe(true)
+    expect(isUsableTranslation('纯中文复盘笔记内容', '纯中文复盘笔记内容', 'en')).toBe(false)
+    expect(isUsableTranslation('纯中文复盘笔记内容', 'Pure Chinese review notes', 'en')).toBe(true)
+  })
+
+  it('requestBatchTranslation 自动重试缺失或原样回显的段落，并对提示词段落做逐条隔离重试', async () => {
+    const texts = [
+      '1. How I set up a private tutor',
+      'Prompt:',
+      'Help me set up a place to keep my child’s schoolwork.',
+    ]
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({
+        choices: [{ message: { content: '["1. 我如何搭建私人导师","Prompt:"]' } }],
+      }))
+      .mockResolvedValueOnce(jsonResponse({
+        choices: [{ message: { content: '["提示词：","Help me set up a place to keep my child’s schoolwork."]' } }],
+      }))
+      .mockResolvedValueOnce(jsonResponse({
+        choices: [{ message: { content: '["帮我建立一个存放孩子作业的地方。"]' } }],
+      }))
+
+    const results = await requestBatchTranslation(texts, makeConfig(), fetcher)
+    expect(results).toEqual([
+      '1. 我如何搭建私人导师',
+      '提示词：',
+      '帮我建立一个存放孩子作业的地方。',
+    ])
+    expect(fetcher).toHaveBeenCalledTimes(3)
+  })
 })
 
 describe('transcription-api', () => {
@@ -157,6 +199,46 @@ describe('transcription-api', () => {
     expect(tweetRes.durationMillis).toBe(3000)
     expect(tweetRes.transcription.segments?.[0].text).toBe('Fallback audio works.')
   })
+
+  it('createAsrTestAudioPayload 生成合法 16kHz WAV，testAsrConnection 支持 OpenRouter 与 Groq/OpenAI 测试', async () => {
+    const payload = createAsrTestAudioPayload()
+    expect(payload.mimeType).toBe('audio/wav')
+    const raw = atob(payload.audioBase64)
+    expect(raw.slice(0, 4)).toBe('RIFF')
+    expect(raw.slice(8, 12)).toBe('WAVE')
+    expect(raw.length).toBe(32044)
+
+    const orFetcher = vi.fn().mockResolvedValueOnce(jsonResponse({ text: '' }))
+    const orRes = await testAsrConnection(
+      makeConfig({
+        asrProvider: 'openrouter',
+        asrApiKey: 'sk-or-test',
+        asrApiKeyProvider: 'openrouter',
+        asrModel: OPENROUTER_WHISPER_TURBO_MODEL,
+      }),
+      orFetcher,
+    )
+    expect(orRes.provider).toBe('openrouter')
+    expect(orRes.model).toBe(OPENROUTER_WHISPER_TURBO_MODEL)
+    expect(orRes.durationMs).toBeGreaterThanOrEqual(0)
+    expect(JSON.parse(String(orFetcher.mock.calls[0][1]?.body)).input_audio.format).toBe('wav')
+
+    const groqFetcher = vi.fn().mockResolvedValueOnce(jsonResponse({ segments: [] }))
+    const groqRes = await testAsrConnection(
+      makeConfig({
+        asrProvider: 'groq',
+        asrApiKey: 'gsk-test',
+        asrApiKeyProvider: 'groq',
+        asrModel: 'whisper-large-v3-turbo',
+      }),
+      groqFetcher,
+    )
+    expect(groqRes.provider).toBe('groq')
+    expect(groqFetcher.mock.calls[0][1]?.body).toBeInstanceOf(FormData)
+
+    const badFetcher = vi.fn().mockResolvedValueOnce(jsonResponse({ unrelated: true }))
+    await expect(testAsrConnection(makeConfig(), badFetcher)).rejects.toThrow('返回格式无效')
+  })
 })
 
 describe('TranslateStorageService 与 message-handler', () => {
@@ -193,6 +275,7 @@ describe('TranslateStorageService 与 message-handler', () => {
     localStore[KeyAiServiceModel] = 'deepseek-chat'
     localStore[KeyTranslateModel] = 'deepseek-v3'
     localStore[KeyTranslateTargetLang] = 'ja'
+    localStore[KeyTranslateNativeLang] = 'en'
     localStore[KeyAsrProvider] = 'openai'
     localStore[KeyAsrApiKey] = 'sk-asr'
     localStore[KeyAsrApiKeyProvider] = 'openai'
@@ -201,6 +284,7 @@ describe('TranslateStorageService 与 message-handler', () => {
     expect(cfg.apiHost).toBe('https://api.deepseek.com/v1')
     expect(cfg.model).toBe('deepseek-v3')
     expect(cfg.targetLang).toBe('ja')
+    expect(cfg.nativeLang).toBe('en')
     expect(cfg.asrProvider).toBe('openai')
 
     await TranslateStorageService.setSubtitlesCache(
@@ -285,11 +369,94 @@ describe('TranslateStorageService 与 message-handler', () => {
     expect(batch).toEqual({ ok: true, data: { translations: ['新译文', '第二句译文'] } })
     expect(deps.translateBatchText).toHaveBeenCalledWith(['World'], expect.any(Object))
 
+    deps.translateBatchText.mockClear()
+    deps.translateBatchText.mockResolvedValueOnce(['Hello in EN'])
+    const overrideBatch = await handleTranslateBackgroundMessage(
+      {
+        type: TRANSLATE_MSG.TRANSLATE_BATCH_TEXT,
+        payload: { texts: ['Hello'], targetLang: 'en' },
+      },
+      deps,
+    )
+    expect(overrideBatch).toEqual({ ok: true, data: { translations: ['Hello in EN'] } })
+    expect(deps.translateBatchText).toHaveBeenCalledWith(
+      ['Hello'],
+      expect.objectContaining({ targetLang: 'en' }),
+    )
+
+    // 非法 targetLang 应自动回退到配置中的 targetLang（命中默认缓存）
+    deps.translateBatchText.mockClear()
+    const invalidOverrideBatch = await handleTranslateBackgroundMessage(
+      {
+        type: TRANSLATE_MSG.TRANSLATE_BATCH_TEXT,
+        payload: { texts: ['Hello'], targetLang: 'invalid-lang' },
+      },
+      deps,
+    )
+    expect(invalidOverrideBatch).toEqual({ ok: true, data: { translations: ['新译文'] } })
+    expect(deps.translateBatchText).not.toHaveBeenCalled()
+
+    // 命中已污染的未译原文缓存时应忽略并重新翻译；未译结果不写入缓存
+    const poisonedText = 'Prompt:'
+    deps.getTweetTranslation.mockImplementationOnce(async () => poisonedText)
+    deps.setTweetTranslation.mockClear()
+    deps.translateBatchText.mockResolvedValueOnce(['提示词：'])
+    const healed = await handleTranslateBackgroundMessage(
+      { type: TRANSLATE_MSG.TRANSLATE_BATCH_TEXT, payload: { texts: [poisonedText] } },
+      deps,
+    )
+    expect(healed).toEqual({ ok: true, data: { translations: ['提示词：'] } })
+    expect(deps.translateBatchText).toHaveBeenCalledWith([poisonedText], expect.any(Object))
+    expect(deps.setTweetTranslation).toHaveBeenCalledWith(expect.any(String), '提示词：')
+
+    deps.getTweetTranslation.mockImplementationOnce(async () => null)
+    deps.setTweetTranslation.mockClear()
+    deps.translateBatchText.mockResolvedValueOnce(['Prompt:'])
+    const stillUntranslated = await handleTranslateBackgroundMessage(
+      { type: TRANSLATE_MSG.TRANSLATE_BATCH_TEXT, payload: { texts: [poisonedText] } },
+      deps,
+    )
+    expect(stillUntranslated).toEqual({ ok: true, data: { translations: [''] } })
+    expect(deps.setTweetTranslation).not.toHaveBeenCalled()
+
     deps.requireHostPermission.mockRejectedValueOnce(new Error('未授权访问'))
     const denied = await handleTranslateBackgroundMessage(
       { type: TRANSLATE_MSG.TEST_TRANSLATION },
       deps,
     )
     expect(denied).toEqual({ ok: false, error: '未授权访问' })
+
+    const testAsr = vi.fn().mockResolvedValue({ provider: 'openrouter', model: OPENROUTER_WHISPER_TURBO_MODEL, durationMs: 120 })
+    const asrDeps = { ...deps, testAsr }
+    const asrOk = await handleTranslateBackgroundMessage(
+      {
+        type: TRANSLATE_MSG.TEST_ASR,
+        payload: {
+          asrConfig: {
+            provider: 'openrouter',
+            apiKey: 'sk-or-form',
+            apiHost: 'https://ignored.example',
+            model: OPENROUTER_WHISPER_TURBO_MODEL,
+          },
+        },
+      },
+      asrDeps,
+    )
+    expect(asrOk).toEqual({ ok: true, data: { provider: 'openrouter', model: OPENROUTER_WHISPER_TURBO_MODEL, durationMs: 120 } })
+    expect(asrDeps.requireHostPermission).toHaveBeenCalledWith('https://openrouter.ai/*', 'asr')
+    expect(testAsr).toHaveBeenCalledWith(expect.objectContaining({
+      asrProvider: 'openrouter',
+      asrApiKey: 'sk-or-form',
+      asrApiKeyProvider: 'openrouter',
+      asrApiHost: '',
+      asrModel: OPENROUTER_WHISPER_TURBO_MODEL,
+    }))
+
+    asrDeps.requireHostPermission.mockRejectedValueOnce(new Error('ASR 未授权'))
+    const asrDenied = await handleTranslateBackgroundMessage(
+      { type: TRANSLATE_MSG.TEST_ASR, payload: { asrConfig: { provider: 'groq', apiKey: 'gsk-x' } } },
+      asrDeps,
+    )
+    expect(asrDenied).toEqual({ ok: false, error: 'ASR 未授权' })
   })
 })

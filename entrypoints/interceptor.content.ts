@@ -83,7 +83,8 @@ import {
 import { installComposerMediaBridge } from '../shared/composer-media-bridge'
 import { navigateSearchPage } from '../shared/search-tools'
 import { navigateCreatorPage } from '../shared/creator-nav'
-import { annotateReplyTargets } from '../shared/reply-target'
+import { findTweets, isXWeb } from '../shared/x-dom'
+import { annotateReplyTargets, cacheReplyTargets, type TweetLink } from '../shared/reply-target'
 
 export default defineContentScript({
   matches: [
@@ -309,7 +310,9 @@ export default defineContentScript({
 
     async function resolveQueryId(operationName: string, profileHandle?: string): Promise<string | null> {
       const sessionKey = `xf_qid_v2_${operationName}`
-      const fromWin = findQueryIdFromWindow(operationName)
+      const captured = capturedQueryIds.get(operationName)
+      if (captured) return captured
+      const fromWin = isXWeb() ? null : findQueryIdFromWindow(operationName)
       if (fromWin) {
         sessionStorage.setItem(sessionKey, fromWin)
         return fromWin
@@ -446,6 +449,7 @@ export default defineContentScript({
       } catch {}
     }
 
+    const capturedQueryIds = new Map<string, string>()
     let lastAccountOverviewQueryId = ''
     let lastCreateDraftQueryId = ''
 
@@ -454,8 +458,9 @@ export default defineContentScript({
       try {
         const parsed = new URL(url, location.origin)
         const match = parsed.pathname.match(/\/graphql\/([A-Za-z0-9_-]+)\/([A-Za-z0-9_-]+)$/)
-        if (!match) return
+        if (!match || !['x.com', 'twitter.com', 'api.x.com', 'api.twitter.com'].includes(parsed.hostname)) return
         const [, queryId, operationName] = match
+        capturedQueryIds.set(operationName, queryId)
         if (operationName === 'FetchScheduledTweets') rememberScheduledRequest(parsed.toString())
         if (operationName === ACCOUNT_OVERVIEW_OPERATION && queryId !== lastAccountOverviewQueryId) {
           lastAccountOverviewQueryId = queryId
@@ -969,6 +974,8 @@ export default defineContentScript({
       }
     }
 
+    const replyTargets = new Map<string, TweetLink>()
+
     function route(url: string, data: unknown) {
       if (!data) return
       // 排期：URL 命中后仍由 extractScheduledItems 做结构校验
@@ -978,6 +985,7 @@ export default defineContentScript({
       if (isTweetOrArticleUrl(url)) {
         handleBookmarks(data)
         handleViews(data)
+        cacheReplyTargets(data, replyTargets)
       }
       // 用户粉丝与关注指标
       if (isUserOrTimelineUrl(url)) handleUserMetrics(data)
@@ -1585,6 +1593,132 @@ export default defineContentScript({
             }
           }
         })
+
+        // 3. 轻量读取 x-web 个人主页 h1 与关注者链接的 Fiber，补齐精确粉丝/关注数与 rest_id
+        const profileHeading = [...document.querySelectorAll<HTMLElement>('[data-app-frame] main h1')].find(
+          (el) => !el.closest('[role="article"], article'),
+        )
+        const mainEl = profileHeading?.closest<HTMLElement>('main') || document.querySelector<HTMLElement>('[data-app-frame] main')
+        let profileRestId = ''
+        let profileScreenName = ''
+        let profileName = ''
+        if (profileHeading) {
+          const fiberKey = Object.keys(profileHeading).find((k) => k.startsWith('__reactFiber'))
+          let fiber = fiberKey ? (profileHeading as any)[fiberKey] : null
+          let steps = 0
+          while (fiber && steps++ < 20) {
+            const u = fiber.memoizedProps?.user
+            const restId = typeof u?.rest_id === 'string' && /^\d+$/.test(u.rest_id) ? u.rest_id : ''
+            const screenName = typeof u?.core?.screen_name === 'string' ? u.core.screen_name : ''
+            if (restId && screenName) {
+              profileRestId = restId
+              profileScreenName = screenName
+              if (typeof u?.core?.name === 'string') profileName = u.core.name
+              if (mainEl) {
+                mainEl.setAttribute('data-xf-rest-id', restId)
+                mainEl.setAttribute('data-xf-screen-name', screenName)
+              }
+              const cached = userMetricsCache[screenName.toLowerCase()]
+              if (cached && cached.screenName.toLowerCase() === screenName.toLowerCase() && !cached.restId) {
+                cached.restId = restId
+                userMetricsCache[restId] = cached
+                try {
+                  sessionStorage.setItem(USER_METRICS_KEY, JSON.stringify(userMetricsCache))
+                } catch {}
+              }
+              break
+            }
+            fiber = fiber.return
+          }
+        }
+        if (mainEl) {
+          const followerLink = [...mainEl.querySelectorAll<HTMLAnchorElement>('a[href$="/verified_followers"], a[href$="/followers"]')].find(
+            (a) => !a.closest('[role="article"], article'),
+          )
+          if (followerLink) {
+            const hrefMatch = followerLink.getAttribute('href')?.match(/^\/([A-Za-z0-9_]{1,15})\/(?:verified_followers|followers)$/i)
+            const screenName = profileScreenName || hrefMatch?.[1] || ''
+            if (screenName) {
+              let linkFiberNode: HTMLElement | null = followerLink
+              let linkFiber: any = null
+              while (linkFiberNode && !linkFiber) {
+                const fk = Object.keys(linkFiberNode).find((k) => k.startsWith('__reactFiber'))
+                if (fk) linkFiber = (linkFiberNode as any)[fk]
+                else linkFiberNode = linkFiberNode.parentElement
+              }
+              let exactFollowers: number | undefined
+              let exactFollowing: number | undefined
+              let steps = 0
+              while (linkFiber && steps++ < 25) {
+                const p = linkFiber.memoizedProps
+                if (p && typeof p === 'object') {
+                  const rc = p.user?.relationship_counts
+                  if (typeof rc?.followers === 'number' && Number.isFinite(rc.followers) && rc.followers >= 0) {
+                    exactFollowers = rc.followers
+                    if (typeof rc.following === 'number' && Number.isFinite(rc.following) && rc.following >= 0) {
+                      exactFollowing = rc.following
+                    }
+                    if (!profileRestId && typeof p.user?.rest_id === 'string' && /^\d+$/.test(p.user.rest_id)) {
+                      profileRestId = p.user.rest_id
+                    }
+                    break
+                  }
+                  if (exactFollowers === undefined && typeof p.count === 'number' && Number.isFinite(p.count) && p.count >= 0) {
+                    exactFollowers = p.count
+                  }
+                }
+                linkFiber = linkFiber.return
+              }
+              if (exactFollowers !== undefined) {
+                const lower = screenName.toLowerCase()
+                const countStr = String(exactFollowers)
+                let changed = false
+                if (mainEl.getAttribute('data-xf-followers-count') !== countStr) {
+                  mainEl.setAttribute('data-xf-followers-count', countStr)
+                  changed = true
+                }
+                if (exactFollowing !== undefined) {
+                  mainEl.setAttribute('data-xf-following-count', String(exactFollowing))
+                }
+                if (mainEl.getAttribute('data-xf-screen-name') !== screenName) {
+                  mainEl.setAttribute('data-xf-screen-name', screenName)
+                  changed = true
+                }
+                if (profileRestId) {
+                  mainEl.setAttribute('data-xf-rest-id', profileRestId)
+                }
+                const prev = userMetricsCache[lower]
+                if (
+                  !prev ||
+                  prev.followersCount !== exactFollowers ||
+                  (exactFollowing !== undefined && prev.followingCount !== exactFollowing) ||
+                  (profileRestId && !prev.restId)
+                ) {
+                  const metrics: UserMetrics = {
+                    screenName,
+                    name: profileName || prev?.name,
+                    followersCount: exactFollowers,
+                    followingCount: exactFollowing ?? prev?.followingCount,
+                    restId: profileRestId || prev?.restId,
+                  }
+                  userMetricsCache[lower] = metrics
+                  if (metrics.restId) userMetricsCache[metrics.restId] = metrics
+                  try {
+                    sessionStorage.setItem(USER_METRICS_KEY, JSON.stringify(userMetricsCache))
+                  } catch {}
+                  window.postMessage(
+                    { type: USER_METRICS_TYPE, payload: { [lower]: metrics, ...(metrics.restId ? { [metrics.restId]: metrics } : {}) }, __xf: XF_BRIDGE_MARKER },
+                    '*',
+                  )
+                  changed = true
+                }
+                if (changed) {
+                  mainEl.dispatchEvent(new CustomEvent('xf-user-followers-updated', { bubbles: true }))
+                }
+              }
+            }
+          }
+        }
       } catch {
         // ignore
       }
@@ -1693,7 +1827,7 @@ export default defineContentScript({
      */
     function annotateViewsInDom() {
       try {
-        const articles = document.querySelectorAll<HTMLElement>('article[data-testid="tweet"]')
+        const articles = findTweets()
         articles.forEach((article) => {
           // 跳过嵌套推文或长文正文内嵌入的推文，避免与外层归属混淆
           if (article.parentElement?.closest('article[data-testid="tweet"]')) return
@@ -1761,11 +1895,57 @@ export default defineContentScript({
       }
     }
 
+    function annotateVideoHlsUrlsInDom() {
+      try {
+        const videos = document.querySelectorAll<HTMLVideoElement>('video')
+        videos.forEach((video) => {
+          let curr: any = video
+          let fiber: any = null
+          for (let i = 0; i < 4 && curr && !fiber; i++) {
+            const fiberKey = Object.keys(curr).find((k) => k.startsWith('__reactFiber$'))
+            if (fiberKey) fiber = curr[fiberKey]
+            curr = curr.parentElement
+          }
+          let depth = 0
+          while (fiber && depth < 12) {
+            const props = fiber.memoizedProps
+            if (props && typeof props === 'object') {
+              const candidate = [props.src, props.content?.mediaAssetUrl].find(
+                (val): val is string =>
+                  typeof val === 'string'
+                  && /^https?:\/\//i.test(val)
+                  && /\.m3u8(?:$|[?#])/i.test(val),
+              )
+              if (candidate) {
+                if (video.getAttribute('data-xf-hls-url') !== candidate) {
+                  video.setAttribute('data-xf-hls-url', candidate)
+                }
+                return
+              }
+            }
+            fiber = fiber.return
+            depth++
+          }
+        })
+      } catch {
+        // ignore
+      }
+    }
+
     function runAllDomAnnotations() {
+      if (isXWeb()) {
+        const viewer = (window as Window & { __INITIAL_DATA__?: { viewerScreenName?: string } }).__INITIAL_DATA__?.viewerScreenName
+        if (typeof viewer === 'string' && /^[A-Za-z0-9_]{1,15}$/.test(viewer)) {
+          document.documentElement.setAttribute('data-xf-viewer-handle', viewer)
+        } else {
+          document.documentElement.removeAttribute('data-xf-viewer-handle')
+        }
+      }
       annotateBookmarksInDom()
       annotateViewsInDom()
       annotateUserFollowersInDom()
-      annotateReplyTargets()
+      annotateVideoHlsUrlsInDom()
+      annotateReplyTargets(document, replyTargets)
     }
 
     // 页面加载及 DOM 变更时持续自动标注

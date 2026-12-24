@@ -13,17 +13,22 @@ import {
   isMasterPlaylist,
   parseAudioRenditions,
   parseMediaPlaylist,
+  parseSubtitleRenditions,
+  parseWebVtt,
   selectAudioRendition,
   selectLowestBitrateVariant,
+  selectSubtitleRendition,
 } from './hls'
 import {
   findDirectMediaUrl,
+  isSubtitleHlsUrl,
+  isVideoOnlyHlsUrl,
   probeMediaManifest,
 } from './media-probe'
 import { mergeSubtitleItems } from './transcription'
 import { isExtensionContextInvalidated } from '../extension-context'
 
-const CLIP_SECONDS = 240
+const CLIP_SECONDS = 60
 const STREAMING_CLIP_SECONDS = 30
 const MAX_DIRECT_FILE_BYTES = 300 * 1024 * 1024
 
@@ -34,7 +39,7 @@ function clipSecondsFor(config: PublicTranslateConfig): number {
     : CLIP_SECONDS
 }
 
-export type OfflineSubtitleOrigin = 'direct-file' | 'hls-audio'
+export type OfflineSubtitleOrigin = 'direct-file' | 'hls-subtitles' | 'hls-audio'
 
 export interface OfflineSubtitleResult {
   origin: OfflineSubtitleOrigin
@@ -103,11 +108,74 @@ async function prepareFromDirectFile(
   return transcribeClips(clips, context, 35)
 }
 
+async function fetchSubtitlesFromMaster(
+  masterText: string,
+  masterUrl: string,
+  videoId: string,
+  sourceLang: string,
+  fetcher: typeof fetch,
+): Promise<SubtitleItem[]> {
+  const rendition = selectSubtitleRendition(
+    parseSubtitleRenditions(masterText, masterUrl),
+    sourceLang,
+  )
+  if (!rendition) return []
+
+  const response = await fetcher(rendition.url, { credentials: 'omit' })
+  if (!response.ok) return []
+  const playlistText = await response.text()
+  if (/^\s*(?:\uFEFF)?WEBVTT\b/u.test(playlistText)) {
+    return parseWebVtt(playlistText, videoId)
+  }
+
+  const playlist = parseMediaPlaylist(playlistText, rendition.url)
+  if (playlist.segments.length === 0) return []
+
+  let collected: SubtitleItem[] = []
+  for (const segment of playlist.segments) {
+    const vttResponse = await fetcher(segment.url, { credentials: 'omit' })
+    if (!vttResponse.ok) continue
+    const vttText = await vttResponse.text()
+    const items = parseWebVtt(vttText, videoId)
+    if (items.length > 0) {
+      collected = mergeSubtitleItems(collected, items)
+    }
+  }
+  return collected
+}
+
+export async function extractHlsSubtitles(
+  context: Pick<OfflineSubtitleContext, 'video' | 'videoId' | 'pageUrl' | 'pageHtml' | 'config' | 'fetcher'>,
+): Promise<SubtitleItem[]> {
+  const fetcher = context.fetcher || fetch
+  const manifest = await probeMediaManifest({
+    video: context.video,
+    pageUrl: context.pageUrl,
+    pageHtml: context.pageHtml,
+    fetcher,
+  })
+  if (!manifest) return []
+
+  const masterResponse = await fetcher(manifest.url, { credentials: 'omit' })
+  if (!masterResponse.ok) return []
+  const masterText = await masterResponse.text()
+  if (!isMasterPlaylist(masterText)) return []
+
+  return fetchSubtitlesFromMaster(
+    masterText,
+    manifest.url,
+    context.videoId,
+    context.config.sourceLang,
+    fetcher,
+  )
+}
+
 async function prepareFromHls(
   context: OfflineSubtitleContext,
   fetcher: typeof fetch,
-): Promise<SubtitleItem[] | null> {
+): Promise<OfflineSubtitleResult | null> {
   const manifest = await probeMediaManifest({
+    video: context.video,
     pageUrl: context.pageUrl,
     pageHtml: context.pageHtml,
     fetcher,
@@ -123,18 +191,33 @@ async function prepareFromHls(
   let mediaPlaylistText = masterText
 
   if (isMasterPlaylist(masterText)) {
+    const subtitleItems = await fetchSubtitlesFromMaster(
+      masterText,
+      manifest.url,
+      context.videoId,
+      context.config.sourceLang,
+      fetcher,
+    )
+    if (subtitleItems.length > 0) {
+      return { origin: 'hls-subtitles', items: subtitleItems }
+    }
+
     const rendition = selectAudioRendition(
       parseAudioRenditions(masterText, manifest.url),
       context.config.sourceLang,
     )
     const targetUrl = rendition?.url
       || selectLowestBitrateVariant(masterText, manifest.url)
-    if (!targetUrl) return null
+    if (!targetUrl || isVideoOnlyHlsUrl(targetUrl) || isSubtitleHlsUrl(targetUrl)) {
+      return null
+    }
 
     const mediaResponse = await fetcher(targetUrl, { credentials: 'omit' })
     if (!mediaResponse.ok) return null
     mediaPlaylistUrl = targetUrl
     mediaPlaylistText = await mediaResponse.text()
+  } else if (isVideoOnlyHlsUrl(mediaPlaylistUrl) || isSubtitleHlsUrl(mediaPlaylistUrl)) {
+    return null
   }
 
   const playlist = parseMediaPlaylist(mediaPlaylistText, mediaPlaylistUrl)
@@ -159,10 +242,10 @@ async function prepareFromHls(
     await context.onPartialSubtitles?.(items)
   }
 
-  return collected.length > 0 ? collected : null
+  return collected.length > 0 ? { origin: 'hls-audio', items: collected } : null
 }
 
-/** 依次尝试不依赖播放的字幕来源：直接媒体文件 → HLS 音频轨；均失败时返回 null 回退到边播边录 */
+/** 依次尝试不依赖播放的字幕来源：直接媒体文件 → HLS 原生字幕/音频轨；均失败时返回 null 回退到边播边录 */
 export async function prepareSubtitlesWithoutPlayback(
   context: OfflineSubtitleContext,
 ): Promise<OfflineSubtitleResult | null> {
@@ -179,13 +262,13 @@ export async function prepareSubtitlesWithoutPlayback(
   }
 
   try {
-    const items = await prepareFromHls(context, fetcher)
-    if (items && items.length > 0) {
-      return { origin: 'hls-audio', items }
+    const result = await prepareFromHls(context, fetcher)
+    if (result && result.items.length > 0) {
+      return result
     }
   } catch (error) {
     if (isExtensionContextInvalidated(error)) throw error
-    console.warn('[oh-my-x] HLS audio extraction failed:', error)
+    console.warn('[oh-my-x] HLS subtitle/audio extraction failed:', error)
   }
 
   return null

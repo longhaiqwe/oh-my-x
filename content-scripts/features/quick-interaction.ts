@@ -1,3 +1,5 @@
+import { findTweets, getTweetAction, TWEET_SELECTOR } from '../../shared/x-dom'
+import { extractTweetId } from '../../shared/parse-tweet'
 import { defaultPreferences, KeyQuickInteraction, KeyQuickInteractionDock } from '../../storage-keys'
 import { setStorage } from '../utilities/storage'
 import addStyles from '../utilities/addStyles'
@@ -209,7 +211,7 @@ export function isTweetDetailPage(pathname: string = window.location.pathname): 
 
   // 排除信息流主页、探索、通知、书签等纯列表页（除非页面内有活动弹窗）
   if (/^\/(home|explore|notifications|i\/bookmarks|i\/lists)(\/|$)/.test(pathname)) {
-    return Boolean(document.querySelector('div[role="dialog"] article[data-testid="tweet"]'))
+    return Boolean(document.querySelector(`[role="dialog"] :is(${TWEET_SELECTOR})`))
   }
 
   // 支持标准单篇推文详情页 (/username/status/123456 或附带相册 /photo/1)
@@ -226,7 +228,7 @@ export function isTweetDetailPage(pathname: string = window.location.pathname): 
   }
 
   // 弹窗对话框内展示了推文
-  if (document.querySelector('div[role="dialog"] article[data-testid="tweet"]')) {
+  if (document.querySelector(`[role="dialog"] :is(${TWEET_SELECTOR})`)) {
     return true
   }
 
@@ -274,7 +276,7 @@ export function isEditableElement(el: EventTarget | Element | null): boolean {
  */
 export function getMainTweetElement(): HTMLElement | null {
   // 1. 若处于弹窗中，优先使用弹窗中的推文
-  const dialogTweet = document.querySelector<HTMLElement>('div[role="dialog"] article[data-testid="tweet"]')
+  const dialogTweet = document.querySelector<HTMLElement>(`[role="dialog"] :is(${TWEET_SELECTOR})`)
   if (dialogTweet) {
     return dialogTweet
   }
@@ -290,9 +292,9 @@ export function getMainTweetElement(): HTMLElement | null {
   // 3. 单推详情页，按 URL statusId 准确定位主贴
   const match = window.location.pathname.match(/\/status\/(\d+)/)
   const statusId = match?.[1]
-  const articles = Array.from(document.querySelectorAll<HTMLElement>('article[data-testid="tweet"]'))
+  const articles = findTweets()
   if (statusId && articles.length > 0) {
-    const matched = articles.find((art) => art.querySelector(`a[href*="/status/${statusId}"]`))
+    const matched = articles.find((art) => extractTweetId(art) === statusId)
     if (matched) {
       return matched
     }
@@ -309,9 +311,7 @@ export function triggerReply(): boolean {
   const mainTweet = getMainTweetElement()
   if (!mainTweet) return false
 
-  const replyBtn = mainTweet.querySelector<HTMLElement>(
-    'button[data-testid="reply"], [data-testid="reply"]',
-  )
+  const replyBtn = getTweetAction(mainTweet, 'reply')
   if (replyBtn) {
     replyBtn.click()
   }
@@ -319,7 +319,7 @@ export function triggerReply(): boolean {
   // 顺畅滚动并聚焦到回复输入框
   setTimeout(() => {
     const composer = document.querySelector<HTMLElement>(
-      '[data-testid="tweetTextarea_0"], [data-testid="inlineReplyComposer"] [role="textbox"], div[role="dialog"] [role="textbox"]',
+      '[data-testid="tweetTextarea_0"], [data-testid="inlineReplyComposer"] [role="textbox"], div[role="dialog"] [role="textbox"], [data-composer] textarea',
     )
     if (composer) {
       composer.scrollIntoView({ behavior: 'smooth', block: 'center' })
@@ -337,9 +337,7 @@ export function triggerQuote(): boolean {
   const mainTweet = getMainTweetElement()
   if (!mainTweet) return false
 
-  const retweetBtn = mainTweet.querySelector<HTMLElement>(
-    'button[data-testid="retweet"], button[data-testid="unretweet"], [data-testid="retweet"], [data-testid="unretweet"]',
-  )
+  const retweetBtn = getTweetAction(mainTweet, 'retweet')
   if (!retweetBtn) return false
 
   // 如果菜单未展开，先点击转推按钮展开菜单
@@ -384,9 +382,7 @@ export function triggerLike(): boolean {
   const mainTweet = getMainTweetElement()
   if (!mainTweet) return false
 
-  const likeBtn = mainTweet.querySelector<HTMLElement>(
-    'button[data-testid="like"], button[data-testid="unlike"], [data-testid="like"], [data-testid="unlike"]',
-  )
+  const likeBtn = getTweetAction(mainTweet, 'like')
   if (likeBtn) {
     likeBtn.click()
     return true
@@ -401,18 +397,14 @@ export function triggerBookmark(): boolean {
   const mainTweet = getMainTweetElement()
   if (!mainTweet) return false
 
-  const bookmarkBtn = mainTweet.querySelector<HTMLElement>(
-    'button[data-testid="bookmark"], button[data-testid="removeBookmark"], [data-testid="bookmark"], [data-testid="removeBookmark"]',
-  )
+  const bookmarkBtn = getTweetAction(mainTweet, 'bookmark')
   if (bookmarkBtn) {
     bookmarkBtn.click()
     return true
   }
 
   // 兜底：若窄屏下收藏被折叠进分享菜单
-  const shareBtn = mainTweet.querySelector<HTMLElement>(
-    'button[data-testid="share"], [data-testid="share"]',
-  )
+  const shareBtn = getTweetAction(mainTweet, 'share')
   if (shareBtn) {
     shareBtn.click()
     const startTime = Date.now()
@@ -448,12 +440,14 @@ export function getInteractionStatus(): { isLiked: boolean; isBookmarked: boolea
   if (!mainTweet) return { isLiked: false, isBookmarked: false }
 
   const isLiked = Boolean(
+    getTweetAction(mainTweet, 'like')?.getAttribute('aria-pressed') === 'true' ||
     mainTweet.querySelector('[data-testid="unlike"]') ||
       mainTweet.querySelector('[data-testid="like"][aria-label*="Unlike"]') ||
       mainTweet.querySelector('[data-testid="like"][aria-label*="取消喜欢"]'),
   )
 
   const isBookmarked = Boolean(
+    getTweetAction(mainTweet, 'bookmark')?.getAttribute('aria-pressed') === 'true' ||
     mainTweet.querySelector('[data-testid="removeBookmark"]') ||
       mainTweet.querySelector('[data-testid="bookmark"][aria-label*="Remove"]') ||
       mainTweet.querySelector('[data-testid="bookmark"][aria-label*="取消书签"]'),

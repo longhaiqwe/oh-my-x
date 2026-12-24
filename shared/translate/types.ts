@@ -17,6 +17,7 @@ import {
   KeyTranslateParagraphAuto,
   KeyTranslateParagraphEnabled,
   KeyTranslateTargetLang,
+  KeyTranslateNativeLang,
   KeyTranslateTweetAuto,
   KeyTranslateTweetEnabled,
   KeyTranslateTweetMode,
@@ -80,6 +81,7 @@ export interface TranslateUserConfig {
   model: string
   /** 沉浸式翻译与 X 长文配置 */
   targetLang: string
+  nativeLang: string
   tweetTranslateEnabled: boolean
   tweetAutoTranslate: boolean
   tweetDisplayMode: TweetDisplayMode
@@ -140,6 +142,7 @@ export interface XArticleDraftRecord {
   translatedTitle: string
   aiTranslatedTitle?: string
   titleEdited?: boolean
+  targetLang?: string
   authorName: string
   authorHandle: string
   updatedAt: number
@@ -215,6 +218,14 @@ export function canSegmentSentencesWithModel(
   return Boolean(config.hasApiKey && config.model.trim())
 }
 
+export function resolveEffectiveNativeLang(
+  config: Pick<PublicTranslateConfig, 'nativeLang' | 'targetLang'>,
+): string {
+  return config.nativeLang && config.nativeLang !== 'auto'
+    ? config.nativeLang
+    : (config.targetLang || 'zh-CN')
+}
+
 export const DEFAULT_TRANSLATE_CONFIG: TranslateUserConfig = settingsToTranslateConfig(defaultPreferences)
 
 /** 从 oh-my-x 统一存储对象投影为翻译/字幕运行时配置 */
@@ -236,6 +247,7 @@ export function settingsToTranslateConfig(raw: Record<string, unknown> = {}): Tr
     apiKey: ai.apiKey,
     model: ai.model,
     targetLang: normalized[KeyTranslateTargetLang],
+    nativeLang: normalized[KeyTranslateNativeLang],
     tweetTranslateEnabled: normalized[KeyTranslateTweetEnabled] !== 'off',
     tweetAutoTranslate: normalized[KeyTranslateTweetAuto] === 'on',
     tweetDisplayMode: normalized[KeyTranslateTweetMode],

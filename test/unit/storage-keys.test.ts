@@ -55,7 +55,9 @@ describe('storage defaults', () => {
       } else if (key === 'translateTweetMode') {
         expect(['bilingual', 'target-only']).toContain(value)
       } else if (key === 'translateTargetLang') {
-        expect(['zh-CN', 'zh-TW', 'ja', 'ko', 'en']).toContain(value)
+        expect(['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de']).toContain(value)
+      } else if (key === 'translateNativeLang') {
+        expect(['auto', 'zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de']).toContain(value)
       } else if (key === 'subtitleDisplayMode') {
         expect(['bilingual', 'target-only', 'source-only']).toContain(value)
       } else if (key === 'subtitlePreparationMode') {
@@ -75,6 +77,7 @@ describe('storage defaults', () => {
         key !== 'aiServiceBaseUrl' &&
         key !== 'aiServiceApiKey' &&
         key !== 'aiServiceModel' &&
+        key !== 'aiServiceProfiles' &&
         key !== 'aiRepostModel' &&
         key !== 'aiRepostCustomPrompt' &&
         key !== 'aiRepostStylePrompt' &&

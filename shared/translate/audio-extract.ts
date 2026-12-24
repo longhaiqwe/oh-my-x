@@ -192,8 +192,19 @@ export async function extractAudioClip(
   fetcher: typeof fetch = fetch,
 ): Promise<AudioClip> {
   const raw = await fetchSegmentGroup(group, fetcher)
+  const samples = await decodeToMonoSamples(raw)
+  let maxAmplitude = 0
+  if (samples) {
+    for (let index = 0; index < samples.length; index += 1) {
+      const magnitude = Math.abs(samples[index])
+      if (magnitude > maxAmplitude) maxAmplitude = magnitude
+    }
+  }
+  if (!samples || samples.length === 0 || maxAmplitude <= 1e-4) {
+    throw new Error('无法从当前视频片段解码有效音轨')
+  }
   return {
-    blob: await toRecognizableAudio(raw),
+    blob: encodeWav(samples),
     startSeconds: group.startSeconds,
     endSeconds: group.endSeconds,
   }

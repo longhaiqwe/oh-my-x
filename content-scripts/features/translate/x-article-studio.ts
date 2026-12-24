@@ -18,17 +18,20 @@
  */
 
 import { TranslateExtensionClient } from '../../../shared/translate/extension-client'
+import { isUsableTranslation } from '../../../shared/translate/translation-api'
 import {
   buildXArticleFilename,
   buildXArticleMarkdown,
   extractXArticleDocument,
-  isEnglishXArticle,
+  resolveXArticleStudioTargetLang,
+  shouldShowXArticleStudio,
   type XArticleBlock,
   type XArticleDocument,
   type XArticleExportMode,
 } from '../../../shared/translate/x-article'
 import {
   DEFAULT_TRANSLATE_CONFIG,
+  resolveEffectiveNativeLang,
   toPublicTranslateConfig,
   type PublicTranslateConfig,
   type XArticleDraftEntry,
@@ -40,6 +43,7 @@ import { showTranslationToast } from './paragraph-translator'
 const STUDIO_STYLE_ID = 'dualfeed-x-article-studio-styles'
 const STUDIO_OVERLAY_ID = 'dualfeed-x-article-studio-overlay'
 const ENTRY_BAR_CLASS = 'dualfeed-article-entry'
+const ARTICLE_SCAN_THROTTLE_MS = 250
 
 type BlockTranslateState = 'idle' | 'loading' | 'done' | 'error'
 
@@ -477,6 +481,30 @@ export function injectXArticleStudioStyles(doc: Document = document): void {
       background: var(--df-surface);
       box-shadow: 0 0 0 3px var(--df-accent-soft);
     }
+    .df-editor-textarea.df-block-quote {
+      border-left: 3px solid var(--df-accent);
+      padding-left: 16px;
+    }
+    .df-list-row {
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+      width: 100%;
+      min-width: 0;
+    }
+    .df-list-prefix {
+      flex-shrink: 0;
+      color: var(--df-text-secondary);
+      font-size: 16px;
+      font-weight: 400;
+      line-height: 1.75;
+      user-select: none;
+    }
+    .df-list-row .df-editor-textarea {
+      flex: 1;
+      min-width: 0;
+      width: auto;
+    }
 
     .df-row-tools {
       position: absolute;
@@ -651,6 +679,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
 export class XArticleStudioOverlay {
   private article: XArticleDocument
   private onCloseCallback: () => void
+  private targetLang: string
   private overlayEl: HTMLDivElement | null = null
   private statusEl: HTMLSpanElement | null = null
   private exportMode: XArticleExportMode = 'translation-only'
@@ -664,12 +693,14 @@ export class XArticleStudioOverlay {
   private targetNodes = new Map<string, HTMLElement>()
 
   private saveTimer: ReturnType<typeof setTimeout> | null = null
+  private detachObserver: MutationObserver | null = null
   private activeRunId = 0
   private isDestroyed = false
 
-  constructor(article: XArticleDocument, onClose: () => void) {
+  constructor(article: XArticleDocument, onClose: () => void, targetLang: string = 'zh-CN') {
     this.article = article
     this.onCloseCallback = onClose
+    this.targetLang = targetLang
     this.isDark = detectPageDarkTheme()
 
     this.titleState = {
@@ -712,17 +743,27 @@ export class XArticleStudioOverlay {
     try {
       const draft = await TranslateExtensionClient.getArticleDraft(this.article.articleId)
       if (!draft) return
+      if (draft.targetLang && draft.targetLang !== this.targetLang) return
 
       if (draft.translatedTitle && (!draft.title || draft.title === this.article.title)) {
-        this.titleState.text = draft.translatedTitle
-        this.titleState.aiText = draft.aiTranslatedTitle || draft.translatedTitle
-        this.titleState.edited = Boolean(draft.titleEdited)
-        this.titleState.status = 'done'
+        const usableTitle = Boolean(draft.titleEdited)
+          || !this.article.titleTranslatable
+          || isUsableTranslation(this.article.title, draft.translatedTitle, this.targetLang)
+        if (usableTitle) {
+          this.titleState.text = draft.translatedTitle
+          this.titleState.aiText = draft.aiTranslatedTitle || draft.translatedTitle
+          this.titleState.edited = Boolean(draft.titleEdited)
+          this.titleState.status = 'done'
+        }
       }
 
       for (const block of this.article.blocks) {
         const entry = draft.translations?.[block.id]
         if (entry && entry.sourceHash === block.sourceHash && entry.text) {
+          const usable = Boolean(entry.edited)
+            || !block.translatable
+            || isUsableTranslation(block.text, entry.text, this.targetLang)
+          if (!usable) continue
           this.blockStates.set(block.id, {
             text: entry.text,
             aiText: entry.aiText || entry.text,
@@ -994,6 +1035,7 @@ export class XArticleStudioOverlay {
 
     document.body.appendChild(overlay)
     this.overlayEl = overlay
+    this.watchOverlayDetach()
 
     requestAnimationFrame(() => {
       overlay.querySelectorAll<HTMLTextAreaElement>('.df-editor-textarea').forEach(autoSizeTextarea)
@@ -1046,7 +1088,7 @@ export class XArticleStudioOverlay {
     targetEl.className = 'df-target-block'
     targetEl.setAttribute('data-block-key', key)
     targetEl.setAttribute('data-block-type', blockType)
-    this.renderTargetColumn(targetEl, key, blockType, sourceText, state)
+    this.renderTargetColumn(targetEl, key, blockType, sourceText, state, listPrefix)
 
     sourceEl.addEventListener('mouseenter', () => this.setLinkedHighlight(key, true))
     sourceEl.addEventListener('mouseleave', () => this.setLinkedHighlight(key, false))
@@ -1067,13 +1109,14 @@ export class XArticleStudioOverlay {
     blockType: 'title' | XArticleBlock['type'],
     sourceText: string,
     state: BlockRuntimeState,
+    listPrefix?: string,
   ): void {
     rightCol.innerHTML = ''
 
     if (state.status === 'loading') {
       const loading = document.createElement('div')
       loading.className = 'df-loading-placeholder'
-      loading.textContent = '正在翻译...'
+      loading.textContent = listPrefix ? `${listPrefix}正在翻译...` : '正在翻译...'
       rightCol.appendChild(loading)
       return
     }
@@ -1116,7 +1159,18 @@ export class XArticleStudioOverlay {
     tools.className = 'df-row-tools'
     this.refreshRowTools(tools, key, blockType, sourceText, state, textarea)
 
-    rightCol.appendChild(textarea)
+    if (listPrefix) {
+      const listRow = document.createElement('div')
+      listRow.className = 'df-list-row'
+      const prefixEl = document.createElement('span')
+      prefixEl.className = 'df-list-prefix'
+      prefixEl.textContent = listPrefix.trim()
+      listRow.appendChild(prefixEl)
+      listRow.appendChild(textarea)
+      rightCol.appendChild(listRow)
+    } else {
+      rightCol.appendChild(textarea)
+    }
     rightCol.appendChild(tools)
 
     requestAnimationFrame(() => autoSizeTextarea(textarea))
@@ -1178,7 +1232,7 @@ export class XArticleStudioOverlay {
     const block = this.article.blocks.find((item) => item.id === key)
     const state = this.blockStates.get(key)
     if (!block || !state) return
-    this.renderTargetColumn(targetEl, block.id, block.type, block.text, state)
+    this.renderTargetColumn(targetEl, block.id, block.type, block.text, state, block.listPrefix)
   }
 
   private async retranslateSingle(
@@ -1195,15 +1249,24 @@ export class XArticleStudioOverlay {
     this.refreshStatusBadge()
 
     try {
-      const { translations } = await TranslateExtensionClient.translateBatchText([sourceText], true)
+      const { translations } = await TranslateExtensionClient.translateBatchText(
+        [sourceText],
+        true,
+        { targetLang: this.targetLang },
+      )
       if (this.isDestroyed) return
-      const translated = (translations[0] || '').trim() || sourceText
-      state.text = translated
-      state.aiText = translated
-      state.edited = false
-      state.status = 'done'
+      const translated = (translations[0] || '').trim()
+      if (!isUsableTranslation(sourceText, translated, this.targetLang)) {
+        state.status = 'error'
+        state.error = '模型未返回有效译文，请重试'
+      } else {
+        state.text = translated
+        state.aiText = translated
+        state.edited = false
+        state.status = 'done'
+        this.scheduleSaveDraft()
+      }
       this.updateRowUI(key)
-      this.scheduleSaveDraft()
       this.refreshStatusBadge()
     } catch (err) {
       if (this.isDestroyed) return
@@ -1260,15 +1323,21 @@ export class XArticleStudioOverlay {
           const { translations } = await TranslateExtensionClient.translateBatchText(
             batch.map((item) => item.text),
             forceAll,
+            { targetLang: this.targetLang },
           )
           if (this.isDestroyed || runId !== this.activeRunId) return
 
           batch.forEach((item, index) => {
-            const translated = (translations[index] || '').trim() || item.text
-            item.state.text = translated
-            item.state.aiText = translated
-            item.state.edited = false
-            item.state.status = 'done'
+            const translated = (translations[index] || '').trim()
+            if (!isUsableTranslation(item.text, translated, this.targetLang)) {
+              item.state.status = 'error'
+              item.state.error = '模型未返回有效译文，请重试'
+            } else {
+              item.state.text = translated
+              item.state.aiText = translated
+              item.state.edited = false
+              item.state.status = 'done'
+            }
             this.updateRowUI(item.key)
           })
           this.scheduleSaveDraft()
@@ -1350,7 +1419,7 @@ export class XArticleStudioOverlay {
     const translations: Record<string, XArticleDraftEntry> = {}
     for (const block of this.article.blocks) {
       const state = this.blockStates.get(block.id)
-      if (state && state.text.trim()) {
+      if (state && state.status === 'done' && state.text.trim()) {
         translations[block.id] = {
           sourceHash: block.sourceHash,
           text: state.text,
@@ -1360,14 +1429,16 @@ export class XArticleStudioOverlay {
       }
     }
 
+    const titleDone = this.titleState.status === 'done'
     const record: XArticleDraftRecord = {
       version: 1,
       articleId: this.article.articleId,
       url: this.article.url,
       title: this.article.title,
-      translatedTitle: this.titleState.text,
-      aiTranslatedTitle: this.titleState.aiText,
-      titleEdited: this.titleState.edited,
+      translatedTitle: titleDone ? this.titleState.text : '',
+      aiTranslatedTitle: titleDone ? this.titleState.aiText : '',
+      titleEdited: titleDone ? this.titleState.edited : false,
+      targetLang: this.targetLang,
       authorName: this.article.authorName,
       authorHandle: this.article.authorHandle,
       updatedAt: Date.now(),
@@ -1396,6 +1467,17 @@ export class XArticleStudioOverlay {
     )
   }
 
+  private watchOverlayDetach(): void {
+    if (typeof MutationObserver === 'undefined' || !document.body) return
+    this.detachObserver?.disconnect()
+    this.detachObserver = new MutationObserver(() => {
+      if (this.isDestroyed || !this.overlayEl || this.overlayEl.isConnected || !document.body) return
+      document.body.appendChild(this.overlayEl)
+      document.body.style.overflow = 'hidden'
+    })
+    this.detachObserver.observe(document.body, { childList: true })
+  }
+
   private bindEscClose(): void {
     this.keydownListener = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
@@ -1415,6 +1497,11 @@ export class XArticleStudioOverlay {
     if (this.isDestroyed) return
     this.isDestroyed = true
     this.activeRunId += 1
+
+    if (this.detachObserver) {
+      this.detachObserver.disconnect()
+      this.detachObserver = null
+    }
 
     if (this.saveTimer) {
       clearTimeout(this.saveTimer)
@@ -1446,7 +1533,10 @@ export class XArticleManager {
   private config: PublicTranslateConfig | null = null
   private observer: MutationObserver | null = null
   private scanTimer: ReturnType<typeof setTimeout> | null = null
+  private lastScanAt = 0
+  private scanPending = false
   private currentRoot: HTMLElement | null = null
+  private currentTargetLang: string | null = null
   private entryBarEl: HTMLDivElement | null = null
   private activeStudio: XArticleStudioOverlay | null = null
 
@@ -1481,6 +1571,12 @@ export class XArticleManager {
         this.activeStudio?.close()
         this.activeStudio = null
         this.removeEntryBar()
+        if (this.scanTimer) {
+          clearTimeout(this.scanTimer)
+          this.scanTimer = null
+        }
+        this.lastScanAt = 0
+        this.scanPending = false
         if (this.observer) {
           this.observer.disconnect()
           this.observer = null
@@ -1496,11 +1592,30 @@ export class XArticleManager {
 
   private ensureObserver(): void {
     if (this.observer || typeof MutationObserver === 'undefined') return
-    this.observer = new MutationObserver(() => {
-      if (this.scanTimer) clearTimeout(this.scanTimer)
-      this.scanTimer = setTimeout(() => {
+    this.observer = new MutationObserver((mutations) => {
+      const relevant = mutations.some((m) => {
+        const el = m.target.nodeType === Node.ELEMENT_NODE ? m.target as Element : m.target.parentElement
+        if (!el) return true
+        return !el.closest('.dualfeed-article-studio, .dualfeed-article-entry, .xf-jump-replies-btn, .xf-user-followers-badge, .xf-stat-ratio-badge, .xf-toc-container')
+      })
+      if (!relevant) return
+
+      const now = Date.now()
+      const elapsed = now - this.lastScanAt
+      if (elapsed >= ARTICLE_SCAN_THROTTLE_MS && !this.scanTimer) {
         this.scanForArticle()
-      }, 250)
+        return
+      }
+      this.scanPending = true
+      if (!this.scanTimer) {
+        this.scanTimer = setTimeout(() => {
+          this.scanTimer = null
+          if (this.scanPending) {
+            this.scanPending = false
+            this.scanForArticle()
+          }
+        }, Math.max(0, ARTICLE_SCAN_THROTTLE_MS - elapsed))
+      }
     })
     this.observer.observe(document.body || document.documentElement, {
       childList: true,
@@ -1509,33 +1624,41 @@ export class XArticleManager {
   }
 
   scanForArticle(): void {
+    this.lastScanAt = Date.now()
     if (this.config && !this.config.articleStudioEnabled) {
       this.removeEntryBar()
       return
     }
-    const targetLang = this.config?.targetLang || 'zh-CN'
-    const article = extractXArticleDocument(document, targetLang)
+    const config = this.config ?? toPublicTranslateConfig(DEFAULT_TRANSLATE_CONFIG)
+    const effectiveNativeLang = resolveEffectiveNativeLang(config)
+    const rawArticle = extractXArticleDocument(document, config.targetLang || 'zh-CN')
 
-    if (!article || !isEnglishXArticle(article)) {
+    if (!rawArticle || !shouldShowXArticleStudio(rawArticle, effectiveNativeLang)) {
       this.removeEntryBar()
       return
     }
 
-    if (this.currentRoot === article.rootElement && this.entryBarEl?.isConnected) {
+    const studioTargetLang = resolveXArticleStudioTargetLang(rawArticle, config)
+    if (
+      this.currentRoot === rawArticle.rootElement
+      && this.entryBarEl?.isConnected
+      && this.currentTargetLang === studioTargetLang
+    ) {
       const btnEl = this.entryBarEl.querySelector<HTMLButtonElement>(`.${ENTRY_BAR_CLASS}-btn`)
       if (btnEl) {
-        const textCount = article.blocks.filter((b) => b.type !== 'image').length
+        const textCount = rawArticle.blocks.filter((b) => b.type !== 'image').length
         btnEl.title = `共 ${textCount} 段 · 左右对照编辑与导出 Markdown`
       }
       return
     }
 
     this.removeEntryBar()
-    this.currentRoot = article.rootElement
-    this.mountEntryBar(article)
+    this.currentRoot = rawArticle.rootElement
+    this.currentTargetLang = studioTargetLang
+    this.mountEntryBar(rawArticle, studioTargetLang)
   }
 
-  private mountEntryBar(article: XArticleDocument): void {
+  private mountEntryBar(article: XArticleDocument, studioTargetLang: string): void {
     const bar = document.createElement('div')
     bar.className = ENTRY_BAR_CLASS
     bar.setAttribute('data-theme', detectPageDarkTheme() ? 'dark' : 'light')
@@ -1562,16 +1685,16 @@ export class XArticleManager {
 
     openBtn.appendChild(icon)
     openBtn.appendChild(label)
-    openBtn.onclick = (e) => {
+    openBtn.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
       this.openStudio()
-    }
+    })
 
     bar.appendChild(openBtn)
 
     const titleEl = article.rootElement.querySelector<HTMLElement>(
-      '[data-testid="twitter-article-title"], [data-testid="articleTitle"]',
+      '[data-testid="twitter-article-title"], [data-testid="articleTitle"], [data-article-part="title"], h1',
     )
     if (titleEl && titleEl.parentElement) {
       titleEl.parentElement.insertBefore(bar, titleEl)
@@ -1583,7 +1706,11 @@ export class XArticleManager {
 
     void TranslateExtensionClient.getArticleDraft(article.articleId)
       .then((draft) => {
-        if (draft && this.entryBarEl === bar) {
+        if (
+          draft
+          && (!draft.targetLang || draft.targetLang === studioTargetLang)
+          && this.entryBarEl === bar
+        ) {
           label.textContent = '继续对照'
         }
       })
@@ -1596,15 +1723,20 @@ export class XArticleManager {
     if (this.activeStudio) {
       this.activeStudio.close()
     }
-    const targetLang = this.config?.targetLang || 'zh-CN'
-    const latestArticle = extractXArticleDocument(document, targetLang)
-    if (!latestArticle) {
+    const config = this.config ?? toPublicTranslateConfig(DEFAULT_TRANSLATE_CONFIG)
+    const defaultTargetLang = config.targetLang || 'zh-CN'
+    const rawArticle = extractXArticleDocument(document, defaultTargetLang)
+    if (!rawArticle) {
       showTranslationToast('未检测到 X 长文内容', 'warning', 2200)
       return
     }
+    const studioTargetLang = resolveXArticleStudioTargetLang(rawArticle, config)
+    const latestArticle = studioTargetLang !== defaultTargetLang
+      ? (extractXArticleDocument(document, studioTargetLang) ?? rawArticle)
+      : rawArticle
     this.activeStudio = new XArticleStudioOverlay(latestArticle, () => {
       this.activeStudio = null
-    })
+    }, studioTargetLang)
     void this.activeStudio.open()
   }
 
@@ -1614,6 +1746,7 @@ export class XArticleManager {
       this.entryBarEl = null
     }
     this.currentRoot = null
+    this.currentTargetLang = null
   }
 
   destroy(): void {
@@ -1624,6 +1757,8 @@ export class XArticleManager {
       clearTimeout(this.scanTimer)
       this.scanTimer = null
     }
+    this.lastScanAt = 0
+    this.scanPending = false
     if (this.observer) {
       this.observer.disconnect()
       this.observer = null

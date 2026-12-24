@@ -1,5 +1,5 @@
 import { t } from '../../shared/i18n'
-import { findComposerEditor, findComposerRoots, queryComposerElements } from '../utilities/composer-roots'
+import { findComposerEditor, findComposerRoots, findComposerToolbar, insertComposerTextarea, queryComposerElements, writeComposerTextarea } from '../utilities/composer-roots'
 import addStyles, { stylesExist } from '../utilities/addStyles'
 import { ACCENT, accentAlpha } from '../utilities/colors'
 import { openOwnPostPicker } from './own-post-picker'
@@ -19,7 +19,7 @@ export function formatMarkdownInEditor(modalEl: Element) {
   const editor = findEditorInModal(modalEl)
   if (!editor) return
 
-  const currentContent = editor.innerText || editor.textContent || ''
+  const currentContent = editor instanceof HTMLTextAreaElement ? editor.value : editor.innerText || editor.textContent || ''
 
   if (!currentContent.trim()) {
     // 编辑器为空时，尝试从系统剪贴板读取 Markdown 并转格式插入
@@ -42,6 +42,7 @@ export function formatMarkdownInEditor(modalEl: Element) {
 }
 
 function replaceAllEditorContent(editor: HTMLElement, text: string) {
+  if (editor instanceof HTMLTextAreaElement) return writeComposerTextarea(editor, text)
   editor.focus()
   const sel = window.getSelection()
   if (sel) {
@@ -93,7 +94,7 @@ function ensureComposerStyles() {
   if (!stylesExist('insertLinkButton')) {
     addStyles(
       'insertLinkButton',
-      '.xf-insert-link-presentation{display:inline-flex!important}.xf-insert-link-inner{display:inline-flex!important;align-items:center!important;gap:2px!important}.xf-insert-link-button{background:transparent!important;border:0!important;padding:6px!important;margin-left:2px!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;cursor:pointer!important;color:var(--xf-composer-icon-color,' + ACCENT + ')!important;border-radius:9999px!important}.xf-insert-link-button:hover{background-color:' + accentAlpha(0.1) + '!important}.xf-insert-link-button svg{width:20px!important;height:20px!important;color:inherit!important}'
+      '.xf-insert-link-presentation{display:inline-flex!important;flex-shrink:0!important;align-items:center!important}.xf-insert-link-inner{display:inline-flex!important;align-items:center!important;gap:2px!important}.xf-insert-link-button{background:transparent!important;border:0!important;padding:6px!important;margin-left:2px!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;cursor:pointer!important;color:var(--xf-composer-icon-color,' + ACCENT + ')!important;border-radius:9999px!important}.xf-insert-link-button:hover{background-color:' + accentAlpha(0.1) + '!important}.xf-insert-link-button svg{width:20px!important;height:20px!important;color:inherit!important}'
     )
   }
 }
@@ -161,22 +162,10 @@ export const addComposerInsertLinkButton = () => {
 
       // X 的 tweetTextarea_0_label、tweetTextarea_0RichTextInputContainer 是编辑器外层，
       // 监听挂在外层会先于编辑器拦下粘贴，模拟粘贴派发不到 DraftJS，导致文字重复
-      const findAndAttach = () => {
-        const editor = findEditorInModal(modalEl)
-        if (editor) attachEditorListeners(editor)
-      }
+      const editor = findEditorInModal(modalEl)
+      if (editor) attachEditorListeners(editor)
 
-      findAndAttach()
-      if (!modalEl.querySelector('[contenteditable="true"]')) {
-        const obs = new MutationObserver(() => { findAndAttach(); obs.disconnect() })
-        obs.observe(modalEl, { childList: true, subtree: true })
-      }
-
-      // X 分阶段挂载发帖框。只使用明确的工具栏，不根据关闭按钮或文件输入框猜位置。
-      const toolbar = queryComposerElements(modalEl, '[data-testid="toolBar"]')[0]
-      const toolbarContainer = toolbar
-        ? queryComposerElements(toolbar, '[role="tablist"], [data-testid="ScrollSnap-List"]')[0] ?? toolbar
-        : queryComposerElements(modalEl, '[role="tablist"], [data-testid="ScrollSnap-List"]')[0]
+      const toolbarContainer = findComposerToolbar(modalEl)
       const existingGroups = queryComposerElements(modalEl, '[data-testid="xf-insert-link-presentation"]')
       const existingGroup = existingGroups[0]
       const existingButtons = queryComposerElements(modalEl, '.xf-insert-link-button')
@@ -231,9 +220,7 @@ export const addComposerInsertLinkButton = () => {
       linkBtn.addEventListener('click', (ev) => {
         ev.preventDefault()
         ev.stopPropagation()
-        const editor = Array.from(modalEl.querySelectorAll<HTMLElement>('[contenteditable="true"]'))
-          .find(el => el === document.activeElement || el.contains(window.getSelection()?.anchorNode || null))
-          || modalEl.querySelector<HTMLElement>('.DraftEditor-editorContainer [contenteditable="true"], [data-testid^="tweetTextarea"][contenteditable="true"]')
+        const editor = findEditorInModal(modalEl)
         if (editor) openOwnPostPicker(modalEl, linkBtn, url => insertPostUrlIntoEditor(editor, url))
       })
 
@@ -266,6 +253,11 @@ export const addComposerInsertLinkButton = () => {
 }
 
 function insertPostUrlIntoEditor(editor: HTMLElement, urlToInsert: string) {
+  if (editor instanceof HTMLTextAreaElement) {
+    const before = editor.value.slice(0, editor.selectionStart)
+    const after = editor.value.slice(editor.selectionEnd)
+    return insertComposerTextarea(editor, `${before && !/\s$/.test(before) ? ' ' : ''}${urlToInsert}${after && !/^\s/.test(after) ? ' ' : ''}`)
+  }
   if (!editor.isConnected) return
 
   const saved = savedRangeMap.get(editor)
@@ -287,6 +279,7 @@ function insertPostUrlIntoEditor(editor: HTMLElement, urlToInsert: string) {
 }
 
 function insertTextIntoContentEditable(editor: HTMLElement, text: string) {
+  if (editor instanceof HTMLTextAreaElement) return insertComposerTextarea(editor, text)
   // 优先取 blur 时保存的光标（点击按钮后编辑器已失焦，实时 getSelection 此时无效）
   const candidate = savedRangeMap.get(editor)
   const savedRange = candidate && editor.contains(candidate.commonAncestorContainer) ? candidate : null

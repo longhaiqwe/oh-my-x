@@ -50,4 +50,17 @@ describe('changeNavigationWidth', () => {
     changeNavigationButtonsLabels('hover')
     expect(styleOf('showLabelsOnHover')).not.toContain('275px')
   })
+
+  it('x-web 同时调整外层容器与内层粘性轨宽度', () => {
+    changeNavigationWidth(225, 'always')
+    const css = styleOf('navigationWidth')!
+    expect(css).toContain('[data-app-frame-nav]')
+    expect(css).toContain('[data-app-frame-nav] > div')
+    expect(css).toContain('width: 225px !important;')
+  })
+
+  it('x-web 导航文字设为「从不」时同步 --x-sidebar-open: 0', () => {
+    changeNavigationButtonsLabels('never')
+    expect(styleOf('xWebNavLabels')).toContain('[data-app-frame-nav] > div { --x-sidebar-open: 0 !important; }')
+  })
 })

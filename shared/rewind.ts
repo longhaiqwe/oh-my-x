@@ -1,3 +1,6 @@
+import { extractTweetTime } from './parse-tweet'
+import { getTweetSection } from './x-dom'
+
 // Visibility and extraction adapted from yetone/rewind-for-x (MIT). See THIRD_PARTY_NOTICES.md.
 export const REWIND_MESSAGE = 'XF_REWIND'
 export const REWIND_LIMIT = 3000
@@ -254,12 +257,10 @@ export function extractRewindPost(
   const own = (selector: string) =>
     [...article.querySelectorAll(selector)].find((e) => !inQuote(e)) || null
   const time = own('a[href*="/status/"] time')
-  const match = time
-    ?.closest('a')
-    ?.getAttribute('href')
+  const match = (article.getAttribute('data-href') || time?.closest('a')?.getAttribute('href'))
     ?.match(/^\/([\w]{1,15})\/status\/(\d+)/)
   if (!match) return null
-  const name = own('[data-testid="User-Name"]')
+  const name = getTweetSection(article, 'author') || own('[data-testid="User-Name"]')
   const quote = [...article.querySelectorAll('[data-testid="tweetText"]')].find(
     inQuote,
   )
@@ -271,7 +272,7 @@ export function extractRewindPost(
   for (const element of article.querySelectorAll<
     HTMLImageElement | HTMLVideoElement
   >(
-    '[data-testid="tweetPhoto"] img,[data-testid="videoPlayer"] video[poster],[data-testid="card.wrapper"] img',
+    '[data-testid="tweetPhoto"] img,[data-testid="videoPlayer"] video[poster],[data-testid="card.wrapper"] img,[id$="-attachments"] img[src*="pbs.twimg.com/media/"],[id$="-attachments"] video[poster]',
   )) {
     if (inQuote(element)) continue
     const src =
@@ -281,13 +282,14 @@ export function extractRewindPost(
     if (media.some((m) => m.src === src)) continue
     media.push({
       src,
-      kind: element.closest('[data-testid="videoPlayer"]')
+      kind: element instanceof HTMLVideoElement || element.closest('[data-testid="videoPlayer"]')
         ? 'video'
         : element.closest('[data-testid="card.wrapper"]')
           ? 'link'
           : 'image',
     })
   }
+  const timestamp = extractTweetTime(article)
   return sanitizeRewindPost(
     {
       id: match[2],
@@ -295,7 +297,7 @@ export function extractRewindPost(
       name: originalText(name?.firstElementChild || name),
       avatar:
         own('[data-testid="Tweet-User-Avatar"] img')?.getAttribute('src') || '',
-      text: originalText(own('[data-testid="tweetText"]')),
+      text: originalText(getTweetSection(article, 'text') || own('[data-testid="tweetText"]')),
       quote: quote
         ? {
             name: originalText(
@@ -312,7 +314,7 @@ export function extractRewindPost(
             originalText(context),
           )),
       media,
-      postedAt: time?.getAttribute('datetime') || '',
+      postedAt: time?.getAttribute('datetime') || (timestamp ? new Date(timestamp).toISOString() : ''),
       firstSeenAt: now,
     },
     now,

@@ -4,9 +4,11 @@ import {
   buildRepostSystemPrompt,
   DEFAULT_REPOST_STYLE,
   extractTweetFullTextFromGraphql,
+  parseAiModelList,
   parseAiRepostResponse,
   parseStyleSamples,
   resolveChatCompletionsUrl,
+  resolveModelsUrl,
   sanitizeAiTone,
 } from '../../shared/ai-repost'
 import {
@@ -53,9 +55,71 @@ describe('shared/ai-repost', () => {
     expect(resolveChatCompletionsUrl('https://ark.cn-beijing.volces.com/api/v3')).toBe(
       'https://ark.cn-beijing.volces.com/api/v3/chat/completions',
     )
+    expect(resolveChatCompletionsUrl('https://generativelanguage.googleapis.com/v1beta/openai')).toBe(
+      'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
+    )
+    expect(resolveChatCompletionsUrl('https://generativelanguage.googleapis.com/v1beta/openai/')).toBe(
+      'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
+    )
     expect(resolveChatCompletionsUrl('https://custom.proxy.com/v1/chat/completions')).toBe(
       'https://custom.proxy.com/v1/chat/completions',
     )
+  })
+
+  it('normalizes OpenAI-compatible models URLs', () => {
+    expect(resolveModelsUrl('')).toBe('https://api.openai.com/v1/models')
+    expect(resolveModelsUrl('https://api.openai.com/v1')).toBe('https://api.openai.com/v1/models')
+    expect(resolveModelsUrl('https://api.x.ai/v1/')).toBe('https://api.x.ai/v1/models')
+    expect(resolveModelsUrl('https://api.deepseek.com')).toBe('https://api.deepseek.com/v1/models')
+    expect(resolveModelsUrl('https://generativelanguage.googleapis.com/v1beta/openai')).toBe(
+      'https://generativelanguage.googleapis.com/v1beta/openai/models',
+    )
+    expect(resolveModelsUrl('https://generativelanguage.googleapis.com/v1beta/openai/')).toBe(
+      'https://generativelanguage.googleapis.com/v1beta/openai/models',
+    )
+    expect(resolveModelsUrl('https://ark.cn-beijing.volces.com/api/v3')).toBe(
+      'https://ark.cn-beijing.volces.com/api/v3/models',
+    )
+    expect(resolveModelsUrl('https://custom.proxy.com/v1/chat/completions')).toBe(
+      'https://custom.proxy.com/v1/models',
+    )
+    expect(resolveModelsUrl('https://custom.proxy.com/v1/models/')).toBe(
+      'https://custom.proxy.com/v1/models',
+    )
+  })
+
+  it('parses model lists from OpenAI, Gemini, Ollama, and array payloads', () => {
+    expect(
+      parseAiModelList(
+        { data: [{ id: 'gpt-4o-mini' }, { id: 'gpt-4.1' }, { id: 'gpt-4o-mini' }, { id: '  ' }] },
+        'https://api.openai.com/v1/models',
+      ),
+    ).toEqual(['gpt-4.1', 'gpt-4o-mini'])
+
+    expect(
+      parseAiModelList(
+        { data: [{ id: 'models/gemini-2.5-pro' }, { id: 'models/gemini-2.5-flash' }, { id: 'gemini-2.5-flash' }] },
+        'https://generativelanguage.googleapis.com/v1beta/openai/models',
+      ),
+    ).toEqual(['gemini-2.5-flash', 'gemini-2.5-pro'])
+
+    expect(
+      parseAiModelList(
+        { data: [{ id: 'models/custom-id' }] },
+        'https://proxy.example/v1/models',
+      ),
+    ).toEqual(['models/custom-id'])
+
+    expect(
+      parseAiModelList(
+        { models: [{ name: 'models/gemini-2.5-flash' }, { name: 'qwen2.5:7b' }] },
+        'http://localhost:11434/v1/models',
+      ),
+    ).toEqual(['gemini-2.5-flash', 'qwen2.5:7b'])
+
+    expect(parseAiModelList(['b-model', 'a-model', 'b-model'])).toEqual(['a-model', 'b-model'])
+    expect(parseAiModelList(null)).toEqual([])
+    expect(parseAiModelList({ data: 'invalid' })).toEqual([])
   })
 
   it('sanitizes banned AI adverbs and clichés', () => {

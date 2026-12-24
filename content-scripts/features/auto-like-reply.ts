@@ -1,3 +1,6 @@
+import { getOwnHandle } from '../../shared/own-posts'
+import { extractTweetId } from '../../shared/parse-tweet'
+import { closestTweet, findTweets, getTweetAction, getTweetSection, tweetActionSelector, X_WEB_DETAIL_TWEET, X_WEB_TWEET } from '../../shared/x-dom'
 import { KeyAutoLikeOnReply } from '../../storage-keys'
 import { getStorage } from '../utilities/storage'
 import { XF_BRIDGE_MARKER, REPLY_POSTED_TYPE } from '../../shared/bridge'
@@ -26,6 +29,8 @@ const NAVIGATION_HANDLES = new Set([
  * 获取当前登录用户的 @handle（小写）
  */
 export function getCurrentUserHandle(): string | null {
+  const viewer = getOwnHandle()?.toLowerCase()
+  if (viewer && !NAVIGATION_HANDLES.has(viewer)) return viewer
   const profileLink = document.querySelector<HTMLAnchorElement>('a[data-testid="AppTabBar_Profile_Link"]')
   if (profileLink) {
     const href = profileLink.getAttribute('href') || ''
@@ -52,7 +57,7 @@ export function getCurrentUserHandle(): string | null {
  * 严格优先从 User-Name 容器提取，避免提取到推文正文里的 @提及 用户
  */
 export function getTweetAuthorHandle(article: HTMLElement): string | null {
-  const userNameEl = article.querySelector('[data-testid="User-Name"]')
+  const userNameEl = getTweetSection(article, 'author') || article.querySelector('[data-testid="User-Name"]')
   if (userNameEl) {
     const links = userNameEl.querySelectorAll<HTMLAnchorElement>('a[href^="/"]')
     for (const a of Array.from(links)) {
@@ -90,6 +95,8 @@ export function getTweetAuthorHandle(article: HTMLElement): string | null {
  * 从推文 article 元素中提取推文 Snowflake ID
  */
 export function extractTweetIdFromArticle(article: HTMLElement): string | null {
+  const owner = extractTweetId(article)
+  if (owner) return owner
   // 优先从 time 标签包裹或相邻的链接提取
   const timeLink = article.querySelector('time')?.closest<HTMLAnchorElement>('a')
   if (timeLink) {
@@ -114,6 +121,8 @@ export function extractTweetIdFromArticle(article: HTMLElement): string | null {
 export function isArticleMatchingTweetId(art: HTMLElement, tweetId: string): boolean {
   if (!art || !tweetId) return false
 
+  if (art.matches(X_WEB_TWEET) || art.matches(X_WEB_DETAIL_TWEET)) return extractTweetId(art) === tweetId
+
   // 1. 直接检查卡片内部是否包含指向该 status ID 的非引用链接
   const links = art.querySelectorAll<HTMLAnchorElement>(`a[href*="/status/${tweetId}"]`)
   for (const a of Array.from(links)) {
@@ -130,9 +139,7 @@ export function isArticleMatchingTweetId(art: HTMLElement, tweetId: string): boo
 export function findTweetElementById(tweetId: string): HTMLElement | null {
   if (!tweetId) return null
 
-  const allArticles = Array.from(
-    document.querySelectorAll<HTMLElement>('article[data-testid="tweet"], [data-testid="tweet"]')
-  )
+  const allArticles = findTweets()
 
   // 1. 优先查找时间线中（非处于弹窗内）的对应推文节点
   const timelineMatch = allArticles.find((art) => {
@@ -148,7 +155,7 @@ export function findTweetElementById(tweetId: string): HTMLElement | null {
   // 3. 兜底：如果当前页面就是该推文的详情页，主推文卡片即为目标
   const match = window.location.pathname.match(/\/status\/(\d+)/)
   if (match && match[1] === tweetId) {
-    const mainTweet = document.querySelector<HTMLElement>('article[data-testid="tweet"], [data-testid="tweet"]')
+    const mainTweet = findTweets()[0]
     if (mainTweet && !mainTweet.closest('div[role="dialog"]')) {
       return mainTweet
     }
@@ -163,6 +170,7 @@ export function findTweetElementById(tweetId: string): HTMLElement | null {
 export function isTweetLiked(article: HTMLElement): boolean {
   if (!article) return false
   return Boolean(
+    getTweetAction(article, 'like')?.getAttribute('aria-pressed') === 'true' ||
     article.querySelector('button[data-testid="unlike"], [data-testid="unlike"]') ||
       article.querySelector('[data-testid="like"][aria-label*="Unlike"]') ||
       article.querySelector('[data-testid="like"][aria-label*="取消喜欢"]') ||
@@ -175,6 +183,8 @@ export function isTweetLiked(article: HTMLElement): boolean {
  */
 export function findLikeButton(article: HTMLElement): HTMLElement | null {
   if (!article) return null
+  const semantic = article.querySelector<HTMLElement>('[data-engagement-action="like"]')
+  if (semantic) return getTweetAction(article, 'like')
   const likeButtons = Array.from(
     article.querySelectorAll<HTMLElement>(
       'button[data-testid="like"], [data-testid="like"], [role="button"][data-testid="like"]'
@@ -285,11 +295,9 @@ export class AutoLikeReplyManager {
     if (!target) return
 
     // 1. 捕获点击「回复」按钮
-    const replyBtn = target.closest<HTMLElement>(
-      'button[data-testid="reply"], [data-testid="reply"], [role="button"][data-testid="reply"]'
-    )
+    const replyBtn = target.closest<HTMLElement>(tweetActionSelector('reply'))
     if (replyBtn) {
-      const article = replyBtn.closest<HTMLElement>('article[data-testid="tweet"], [data-testid="tweet"]')
+      const article = closestTweet(replyBtn)
       if (article) {
         const tweetId = extractTweetIdFromArticle(article)
         const authorHandle = getTweetAuthorHandle(article)
@@ -368,7 +376,7 @@ export class AutoLikeReplyManager {
     let dialogAuthorHandle: string | null = null
 
     if (dialog) {
-      const dialogArticle = dialog.querySelector<HTMLElement>('article[data-testid="tweet"], [data-testid="tweet"]')
+      const dialogArticle = findTweets(dialog)[0]
       if (dialogArticle) {
         dialogTweetId = extractTweetIdFromArticle(dialogArticle)
         dialogAuthorHandle = getTweetAuthorHandle(dialogArticle)
@@ -382,7 +390,7 @@ export class AutoLikeReplyManager {
       const match = window.location.pathname.match(/\/status\/(\d+)/)
       if (match && match[1]) {
         inlineMainTweetId = match[1]
-        const mainTweet = document.querySelector<HTMLElement>('article[data-testid="tweet"], [data-testid="tweet"]')
+        const mainTweet = findTweets()[0]
         if (mainTweet) {
           inlineMainAuthorHandle = getTweetAuthorHandle(mainTweet)
         }

@@ -352,7 +352,7 @@ class ArticleTocManager {
     // 既无文章容器且无已挂载的目录面板时直接短路，避免主页高频滚动反复 IPC 读 storage 与遍历 DOM。
     const hasArticleOrComposer = Boolean(
       window.location.pathname.includes('/article') ||
-      document.querySelector('[data-testid="composer"], [data-testid="composerRichTextInputContainer"], [data-testid="twitterArticleReadView"], [data-testid="twitterArticleRichTextView"], article[data-testid="article"]')
+      document.querySelector('[data-testid="composer"], [data-testid="composerRichTextInputContainer"], [data-testid="twitterArticleReadView"], [data-testid="twitterArticleRichTextView"], article[data-testid="article"], [data-app-frame] main article:has(h1):has(h2, h3)')
     )
     if (!hasArticleOrComposer && !this.container) {
       return

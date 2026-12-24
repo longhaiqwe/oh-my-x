@@ -1,7 +1,7 @@
 /** 复用 X 的头像链接和资料卡事件，不移动 React 节点或读取其私有状态。 */
 export function findNotificationProfile(timeline: HTMLElement | null, handle: string): HTMLAnchorElement | null {
   if (!/^[A-Za-z0-9_]{1,15}$/.test(handle)) return null
-  return [...(timeline?.querySelectorAll<HTMLAnchorElement>('article a[href]') || [])].find(link => {
+  return [...(timeline?.querySelectorAll<HTMLAnchorElement>('article a[href], [role="article"] a[href]') || [])].find(link => {
     try {
       const url = new URL(link.href, location.origin)
       return ['x.com', 'twitter.com', 'mobile.twitter.com'].includes(url.hostname)
@@ -43,7 +43,7 @@ export function createNotificationProfileHover() {
     show(proxy: HTMLElement, source: HTMLAnchorElement, keyboard = false) {
       if (active?.proxy === proxy) { if (timer) clearTimeout(timer); timer = null; return }
       close()
-      const article = source.closest<HTMLElement>('article')
+      const article = source.closest<HTMLElement>('[role="article"], article:not([role="none"])')
       if (!article || !source.isConnected) return
       const targetRect = proxy.getBoundingClientRect(), sourceRect = source.getBoundingClientRect()
       active = { source, proxy, article, keyboard, translate: article.style.getPropertyValue('translate'), priority: article.style.getPropertyPriority('translate') }

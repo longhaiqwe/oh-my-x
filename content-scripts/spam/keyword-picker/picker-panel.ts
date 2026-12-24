@@ -1,3 +1,4 @@
+import { getTweetSection } from '../../../shared/x-dom'
 import { KeySpamKeywordList } from '../../../storage-keys'
 import { getStorage, setStorage } from '../../utilities/storage'
 import { parseKeywordList } from '../../../shared/spam-rules'
@@ -12,7 +13,7 @@ import { t } from '../../../shared/i18n'
 let activePanelHost: HTMLElement | null = null
 
 function getTweetText(article: HTMLElement): string {
-  const el = article.querySelector('[data-testid="tweetText"]')
+  const el = getTweetSection(article, 'text') || article.querySelector('[data-testid="tweetText"]')
   if (!el) return ''
   return el.textContent?.replace(/\s+/g, ' ').trim() || ''
 }

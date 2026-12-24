@@ -408,6 +408,14 @@ export class LiveASRSession {
       return
     }
 
+    if (!this.priming && this.video.muted) {
+      this.callbacks.onStatus({
+        state: 'error',
+        message: '视频当前处于静音状态，请先取消静音再生成字幕',
+      })
+      return
+    }
+
     let stream: MediaStream | null = null
     try {
       stream = this.dependencies.captureAudio(this.video)

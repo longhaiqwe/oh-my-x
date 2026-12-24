@@ -125,6 +125,12 @@ export class ASRService {
 
   static getCurrentSubtitle(subtitles: SubtitleItem[], currentTime: number): SubtitleItem | null {
     if (!subtitles || subtitles.length === 0) return null
-    return subtitles.find((sub) => currentTime >= sub.start && currentTime <= sub.end) || null
+    let matched: SubtitleItem | null = null
+    for (const sub of subtitles) {
+      if (currentTime >= sub.start && currentTime <= sub.end) {
+        matched = sub
+      }
+    }
+    return matched
   }
 }

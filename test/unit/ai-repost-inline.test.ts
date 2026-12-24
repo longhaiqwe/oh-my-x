@@ -114,4 +114,21 @@ describe('AI summary in inline reply composers', () => {
     await updateAiRepostComposerButton()
     expect(document.querySelector('.xf-ai-repost-trigger')).toBeNull()
   })
+
+  it('places fallback bar outside the x-web textarea mirror grid', async () => {
+    document.body.innerHTML = `
+      <div data-composer="v1">
+        <div class="composer-editor-grid" style="display:grid">
+          <div aria-hidden="true"></div>
+          <textarea></textarea>
+        </div>
+        <button type="submit">Post</button>
+      </div>`
+    await updateAiRepostComposerButton()
+    const grid = document.querySelector<HTMLElement>('.composer-editor-grid')!
+    const bar = document.querySelector<HTMLElement>('.xf-ai-repost-fallback-bar')!
+    expect(bar).not.toBeNull()
+    expect(grid.contains(bar)).toBe(false)
+    expect(bar.nextElementSibling).toBe(grid)
+  })
 })

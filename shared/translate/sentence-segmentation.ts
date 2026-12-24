@@ -24,19 +24,33 @@ export interface SubtitleSegmentationResult {
   method: SubtitleSegmentationMethod
 }
 
-const SUBTITLE_BOX_CHROME_PX = 48
-const SUBTITLE_BOX_WIDTH_RATIO = 0.9
+/** 判断视频是否为竖版（高宽比大于 1.1） */
+export function isPortraitVideo(videoWidth: number, videoHeight?: number): boolean {
+  return Boolean(
+    videoWidth > 0
+    && videoHeight !== undefined
+    && videoHeight > 0
+    && videoHeight > videoWidth * 1.1,
+  )
+}
 
 export function subtitleDisplayWeightLimit(
   videoWidth: number,
   fontSize: number,
+  videoHeight?: number,
 ): number {
-  const usableWidth = videoWidth * SUBTITLE_BOX_WIDTH_RATIO - SUBTITLE_BOX_CHROME_PX
-  const effectiveFontSize = Math.max(8, fontSize)
-  const weight = Math.floor((2 * usableWidth) / effectiveFontSize / 4) * 4
+  const portrait = isPortraitVideo(videoWidth, videoHeight)
+  const widthRatio = videoWidth <= 420 ? 0.94 : videoWidth > 960 ? 0.86 : 0.9
+  const chromePx = videoWidth <= 420 ? 28 : 40
+  const usableWidth = Math.max(100, videoWidth * widthRatio - chromePx)
+  const effectiveFontSize = Math.max(11, fontSize)
+  const raw = Math.floor((usableWidth / (0.58 * effectiveFontSize)) / 4) * 4
+  const maxWeight = portrait
+    ? (videoWidth <= 420 ? 28 : 40)
+    : MAX_SENTENCE_DISPLAY_WEIGHT
   return Math.min(
-    MAX_SENTENCE_DISPLAY_WEIGHT,
-    Math.max(MIN_SENTENCE_DISPLAY_WEIGHT, Number.isFinite(weight) ? weight : 0),
+    maxWeight,
+    Math.max(MIN_SENTENCE_DISPLAY_WEIGHT, Number.isFinite(raw) ? raw : 0),
   )
 }
 

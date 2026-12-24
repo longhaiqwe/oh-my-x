@@ -214,4 +214,146 @@ describe('XChat own post references', () => {
     editor.readOnly = false; editor.removeAttribute('data-testid'); updateChatOwnPosts()
     expect(button()).toBeNull()
   })
+
+  it('mounts on the horizontal input row instead of an outer vertical column wrapper', () => {
+    document.body.innerHTML = `<a data-testid="AppTabBar_Profile_Link" href="/me"></a><main>
+      <form data-testid="dm-composer-form">
+        <div data-testid="dm-composer-input-container" style="padding: 8px 0">
+          <div class="col-wrapper" style="display: flex; flex-direction: column">
+            <div class="reply-preview">回复一条消息</div>
+            <div class="input-row" style="display: flex; flex-direction: row; flex-wrap: nowrap; align-items: flex-end; padding: 0 8px 0 16px">
+              <div class="field" style="flex: 1; min-width: 0">
+                <textarea data-testid="dm-composer-textarea" aria-label="私信"></textarea>
+              </div>
+              <div><button type="submit">发送</button></div>
+            </div>
+          </div>
+        </div>
+      </form>
+    </main>`
+    updateChatOwnPosts()
+    const colWrapper = document.querySelector('.col-wrapper')!
+    const inputRow = document.querySelector('.input-row')!
+    const field = document.querySelector('.field')!
+    expect(button().parentElement).toBe(inputRow)
+    expect(button().nextElementSibling).toBe(field)
+    expect(colWrapper.firstElementChild?.className).toBe('reply-preview')
+    expect(button().classList.contains('xf-chat-own-post-button-inset')).toBe(false)
+  })
+
+  it('stays on the horizontal input row even when empty without a submit button or explicit flex-direction', () => {
+    document.body.innerHTML = `<main>
+      <form data-testid="dm-composer-form">
+        <div data-testid="dm-composer-input-container" style="padding: 8px 0">
+          <div class="col-wrapper" style="display: flex; flex-direction: column">
+            <div class="input-row" style="display: flex; align-items: flex-end; padding: 0 8px 0 0">
+              <div class="field" style="flex: 1; min-width: 0; padding-left: 16px">
+                <textarea data-testid="dm-composer-textarea" aria-label="私信"></textarea>
+              </div>
+            </div>
+          </div>
+        </div>
+      </form>
+    </main>`
+    updateChatOwnPosts()
+    const inputRow = document.querySelector('.input-row')!
+    expect(button().parentElement).toBe(inputRow)
+    expect(button().classList.contains('xf-chat-own-post-button-inset')).toBe(true)
+  })
+
+  it('skips a scrollable inner flex wrapper and mounts on the outer horizontal input row', () => {
+    document.body.innerHTML = `<main>
+      <form data-testid="dm-composer-form">
+        <div data-testid="dm-composer-input-container">
+          <div class="col-wrapper" style="display: flex; flex-direction: column">
+            <div class="input-row" style="display: flex; flex-direction: row; align-items: flex-end">
+              <div class="scroll-wrap" style="display: flex; flex-direction: row; overflow-y: auto">
+                <textarea data-testid="dm-composer-textarea" aria-label="私信"></textarea>
+              </div>
+              <div><button type="submit">发送</button></div>
+            </div>
+          </div>
+        </div>
+      </form>
+    </main>`
+    updateChatOwnPosts()
+    expect(button().parentElement).toBe(document.querySelector('.input-row'))
+  })
+
+  it('keeps single-row layout via inline-row class when only a vertical stack wraps a block editor cell, and cleans it up', () => {
+    document.body.innerHTML = `<main>
+      <form data-testid="dm-composer-form">
+        <div data-testid="dm-composer-input-container" style="position: relative">
+          <div class="col-wrapper" style="display: flex; flex-direction: column">
+            <div class="field" style="display: block">
+              <textarea data-testid="dm-composer-textarea" aria-label="私信"></textarea>
+            </div>
+          </div>
+          <button type="submit" style="position: absolute; right: 8px; bottom: 8px">发送</button>
+        </div>
+      </form>
+    </main>`
+    updateChatOwnPosts()
+    const field = document.querySelector('.field')!
+    expect(button().parentElement).toBe(field)
+    expect(field.classList.contains('xf-chat-own-post-inline-row')).toBe(true)
+    // Repeated scans must keep the inline-row class stable without toggling.
+    updateChatOwnPosts()
+    expect(button().parentElement).toBe(field)
+    expect(field.classList.contains('xf-chat-own-post-inline-row')).toBe(true)
+    // Removing the editor cleans up the helper class.
+    document.querySelector('textarea')!.remove()
+    updateChatOwnPosts()
+    expect(field.classList.contains('xf-chat-own-post-inline-row')).toBe(false)
+  })
+
+  it('mounts inside the editor cell instead of breaking a multi-column CSS grid row', () => {
+    document.body.innerHTML = `<main>
+      <form data-testid="dm-composer-form">
+        <div data-testid="dm-composer-input-container">
+          <div class="col-wrapper" style="display: flex; flex-direction: column">
+            <div class="grid-row" style="display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end">
+              <div class="field" style="display: block">
+                <textarea data-testid="dm-composer-textarea" aria-label="私信"></textarea>
+              </div>
+              <div><button type="submit">发送</button></div>
+            </div>
+          </div>
+        </div>
+      </form>
+    </main>`
+    updateChatOwnPosts()
+    const field = document.querySelector('.field')!
+    expect(button().parentElement).toBe(field)
+    expect(field.classList.contains('xf-chat-own-post-inline-row')).toBe(true)
+  })
+
+  it('relocates an existing button when flex styles apply after initial mount', () => {
+    document.body.innerHTML = `<main>
+      <form data-testid="dm-composer-form">
+        <div data-testid="dm-composer-input-container">
+          <div class="col-wrapper">
+            <div class="input-row">
+              <div class="field">
+                <textarea data-testid="dm-composer-textarea" aria-label="私信"></textarea>
+              </div>
+            </div>
+          </div>
+        </div>
+      </form>
+    </main>`
+    updateChatOwnPosts()
+    const colWrapper = document.querySelector<HTMLElement>('.col-wrapper')!
+    const inputRow = document.querySelector<HTMLElement>('.input-row')!
+    const initialButton = button()
+    expect(initialButton.parentElement).toBe(colWrapper)
+    colWrapper.style.display = 'flex'
+    colWrapper.style.flexDirection = 'column'
+    inputRow.style.display = 'flex'
+    inputRow.style.flexDirection = 'row'
+    updateChatOwnPosts()
+    expect(document.querySelectorAll('[data-testid="xf-chat-own-post-button"]')).toHaveLength(1)
+    expect(button()).toBe(initialButton)
+    expect(button().parentElement).toBe(inputRow)
+  })
 })

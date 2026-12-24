@@ -2,7 +2,7 @@ import { CREATOR_NAV_NAVIGATE_TYPE, XF_BRIDGE_MARKER } from '../../shared/bridge
 import { CREATOR_NAV_HREFS, type CreatorNavId } from '../../shared/creator-nav'
 import { t, type MessageKey } from '../../shared/i18n'
 import { STATIC_NAV_ITEMS } from '../../shared/staticNavIcons'
-import { isNavExpanded, stripNavBadges, syncNavEntryLayout } from '../utilities/navEntry'
+import { isNavExpanded, replaceNavEntryIcon, stripNavBadges, syncNavEntryLayout } from '../utilities/navEntry'
 import { RADAR_PATH_REGEX } from './radar'
 
 // X 左侧导航栏里没有的两个页面：Radar（关键词实时追踪）和创作者工作室里的「灵感」（表现最好的帖子）。
@@ -58,10 +58,8 @@ function createEntry(refLink: HTMLElement, item: CreatorNavItem): HTMLAnchorElem
   stripNavBadges(entry)
 
   const icon = STATIC_NAV_ITEMS.find((nav) => nav.id === item.id)
-  const svg = entry.querySelector('svg')
-  if (svg && icon) {
-    svg.setAttribute('viewBox', icon.viewBox)
-    svg.innerHTML = icon.innerHTML
+  if (icon) {
+    replaceNavEntryIcon(entry, icon.viewBox, icon.innerHTML)
   }
 
   entry.addEventListener('click', onEntryClick)
@@ -77,12 +75,12 @@ export function ensureCreatorNavEntries() {
     if (!enabled[item.id]) document.querySelectorAll(`[${ENTRY_ATTR}="${item.id}"]`).forEach((el) => el.remove())
   }
 
-  const nav = document.querySelector('header[role="banner"] nav[role="navigation"]')
+  const nav = document.querySelector('header[role="banner"] nav[role="navigation"], [data-app-frame-nav] nav')
   if (!nav) return
-  const homeLink = nav.querySelector<HTMLElement>('a[data-testid="AppTabBar_Home_Link"]')
+  const homeLink = nav.querySelector<HTMLElement>('a[data-testid="AppTabBar_Home_Link"], a[href="/home"]')
   const anchor =
-    nav.querySelector('a[data-testid="AppTabBar_Profile_Link"]') ??
-    nav.querySelector('[data-testid="AppTabBar_More_Menu"]')
+    nav.querySelector('a[data-testid="AppTabBar_Profile_Link"], a:has([data-icon="icon-person"])') ??
+    nav.querySelector('[data-testid="AppTabBar_More_Menu"], button:has([data-icon^="icon-more"])')
   if (!homeLink || !anchor) return
 
   const expanded = isNavExpanded(homeLink)

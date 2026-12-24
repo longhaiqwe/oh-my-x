@@ -5,6 +5,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { getStorage, setStorage } from '../../../../content-scripts/utilities/storage'
 import { aiPermissionOrigin, requestAiPermission } from '../../../../shared/ai-request'
+import { isTranslateLangCode } from '../../../../shared/settings'
 import { TranslateExtensionClient } from '../../../../shared/translate/extension-client'
 import { isLocalAiHost } from '../../../../shared/translate/types'
 import {
@@ -13,6 +14,7 @@ import {
   KeyAiServiceModel,
   KeyTranslateArticleStudioEnabled,
   KeyTranslateModel,
+  KeyTranslateNativeLang,
   KeyTranslateParagraphAuto,
   KeyTranslateParagraphEnabled,
   KeyTranslateTargetLang,
@@ -53,6 +55,7 @@ const hasKeyOrLocal = computed(() => {
 })
 
 const targetLang = ref(String(defaultPreferences[KeyTranslateTargetLang]))
+const nativeLang = ref(String(defaultPreferences[KeyTranslateNativeLang]))
 const overrideModel = ref('')
 const granted = ref(true)
 const testing = ref(false)
@@ -79,6 +82,15 @@ const langOptions = computed(() => [
   { value: 'es', label: t('translate.lang.es') },
   { value: 'fr', label: t('translate.lang.fr') },
   { value: 'de', label: t('translate.lang.de') },
+])
+
+const targetLangLabel = computed(() => (
+  langOptions.value.find((opt) => opt.value === targetLang.value)?.label ?? targetLang.value
+))
+
+const nativeLangOptions = computed(() => [
+  { value: 'auto', label: t('translate.nativeLangFollowTarget', { lang: targetLangLabel.value }) },
+  ...langOptions.value,
 ])
 
 async function checkGranted() {
@@ -112,6 +124,12 @@ async function onTargetLangChange(event: Event) {
   const value = (event.target as HTMLSelectElement).value
   targetLang.value = value
   await setStorage({ [KeyTranslateTargetLang]: value })
+}
+
+async function onNativeLangChange(event: Event) {
+  const value = (event.target as HTMLSelectElement).value
+  nativeLang.value = value
+  await setStorage({ [KeyTranslateNativeLang]: value })
 }
 
 function saveModel() {
@@ -173,9 +191,13 @@ async function clearCacheConfirmed() {
 }
 
 onMounted(async () => {
-  const stored = await getStorage([KeyTranslateTargetLang, KeyTranslateModel])
-  if (typeof stored[KeyTranslateTargetLang] === 'string' && stored[KeyTranslateTargetLang]) {
-    targetLang.value = stored[KeyTranslateTargetLang] as string
+  const stored = await getStorage([KeyTranslateTargetLang, KeyTranslateNativeLang, KeyTranslateModel])
+  if (isTranslateLangCode(stored[KeyTranslateTargetLang])) {
+    targetLang.value = stored[KeyTranslateTargetLang]
+  }
+  const storedNative = stored[KeyTranslateNativeLang]
+  if (storedNative === 'auto' || isTranslateLangCode(storedNative)) {
+    nativeLang.value = storedNative
   }
   if (typeof stored[KeyTranslateModel] === 'string') {
     overrideModel.value = stored[KeyTranslateModel] as string
@@ -251,6 +273,23 @@ onBeforeUnmount(() => {
           :label="t('translate.articleStudio')"
           @update:model-value="setArticleEnabled"
         />
+      </SubRow>
+
+      <SubRow
+        v-if="articleEnabled"
+        :title="t('translate.nativeLang')"
+        :description="t('translate.nativeLangDesc')"
+      >
+        <select
+          :value="nativeLang"
+          :aria-label="t('translate.nativeLang')"
+          class="h-8 px-2 rounded-control border border-border-strong bg-sunken-bg text-xs text-text outline-none focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent-ring cursor-pointer"
+          @change="onNativeLangChange"
+        >
+          <option v-for="opt in nativeLangOptions" :key="opt.value" :value="opt.value">
+            {{ opt.label }}
+          </option>
+        </select>
       </SubRow>
 
       <SubRow

@@ -1,5 +1,6 @@
 import {
-  KeyArticlesButton, KeyBookmarksButton, KeyCommunitiesButton,
+  KeyArticlesButton, KeyBookmarksButton, KeyCallsButton, KeyCommunitiesButton,
+  KeyCreatorStudioButton,
   KeyExploreButton, KeyGrokButton,
   KeyJobsButton, KeyListsButton, KeyMessagesButton,
   KeyNavigationButtonsLabels, KeyNavigationWidth, KeyNotificationsButton,
@@ -11,6 +12,7 @@ import {
   KeyRadarButton, KeyInspirationButton,
   KeyHighlightNonFollowers,
   KeyArticleToc,
+  KeyArticleTopStats,
   KeyScheduledPanorama,
   KeyScheduledSidebar,
   KeyRadarWidth,
@@ -20,12 +22,13 @@ import {
   changeSidebarColumn,
   changeHighlightNonFollowers,
   changeArticleToc,
+  changeArticleTopStats,
   changeScheduledPanorama,
   changeScheduledSidebar,
 } from '../options/interface'
 import {
-  changeArticlesButton, changeBookmarksButton,
-  changeCommunitiesButton, changeExploreButton, changeGrokButton,
+  changeArticlesButton, changeBookmarksButton, changeCallsButton,
+  changeCommunitiesButton, changeCreatorStudioButton, changeExploreButton, changeGrokButton,
   changeJobsButton, changeListsButton,
   changeMessagesButton, changeNavigationButtonsLabels, changeNavigationWidth,
   changeChatMoneyButton, changeMoreMenuButton, changeNotificationsButton, changeProfileButton,
@@ -50,6 +53,7 @@ export const staticFeatures: Record<string, (data: FeatureData) => void> = {
     changeSidebarColumn(data[KeySidebarColumn])
     changeHighlightNonFollowers(data[KeyHighlightNonFollowers])
     changeArticleToc(data[KeyArticleToc])
+    changeArticleTopStats(data[KeyArticleTopStats])
     changeScheduledPanorama(data[KeyScheduledPanorama])
     changeScheduledSidebar(data[KeyScheduledPanorama], data[KeyScheduledSidebar])
     changeRadarWidth(data[KeyRadarWidth])
@@ -62,6 +66,7 @@ export const staticFeatures: Record<string, (data: FeatureData) => void> = {
     changeExploreButton(data[KeyExploreButton])
     changeNotificationsButton(data[KeyNotificationsButton])
     changeMessagesButton(data[KeyMessagesButton])
+    changeCallsButton(data[KeyCallsButton])
     changeBookmarksButton(data[KeyBookmarksButton])
     changeJobsButton(data[KeyJobsButton])
     changeArticlesButton(data[KeyArticlesButton])
@@ -69,6 +74,7 @@ export const staticFeatures: Record<string, (data: FeatureData) => void> = {
     changeTopicsButton(data[KeyTopicsButton])
     changeListsButton(data[KeyListsButton])
     changeProfileButton(data[KeyProfileButton])
+    changeCreatorStudioButton(data[KeyCreatorStudioButton])
     changeChatMoneyButton(data[KeyChatMoneyButton])
     changeMoreMenuButton(data[KeyMoreMenuButton])
     changeXPremiumButton(data[KeyXPremiumButton])
@@ -90,6 +96,7 @@ const TIMELINE_KEYS = new Set<SettingKey>([
   KeySidebarColumn,
   KeyHighlightNonFollowers,
   KeyArticleToc,
+  KeyArticleTopStats,
   KeyScheduledPanorama,
   KeyScheduledSidebar,
   KeyRadarWidth,
@@ -101,6 +108,7 @@ const SIDEBAR_KEYS = new Set<SettingKey>([
   KeyExploreButton,
   KeyNotificationsButton,
   KeyMessagesButton,
+  KeyCallsButton,
   KeyBookmarksButton,
   KeyJobsButton,
   KeyArticlesButton,
@@ -108,6 +116,7 @@ const SIDEBAR_KEYS = new Set<SettingKey>([
   KeyTopicsButton,
   KeyListsButton,
   KeyProfileButton,
+  KeyCreatorStudioButton,
   KeyChatMoneyButton,
   KeyMoreMenuButton,
   KeyXPremiumButton,

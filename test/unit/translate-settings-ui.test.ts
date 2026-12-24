@@ -16,6 +16,8 @@ import {
   KeyAsrModel,
   KeyAsrProvider,
   KeySubtitleEnabled,
+  KeyTranslateArticleStudioEnabled,
+  KeyTranslateNativeLang,
   KeyTranslateTargetLang,
   KeyTranslateTweetEnabled,
 } from '../../storage-keys'
@@ -147,12 +149,30 @@ describe('翻译、字幕与 ASR 设置界面', () => {
     expect(window.location.hash).toBe('#layout/translate')
     expect(root.textContent).toContain('X 长文左右对照工作台')
 
-    // 修改目标语言
+    // 修改目标语言后，默认「跟随目标语言」的母语首项文案应同步更新
+    const nativeSelect = root.querySelector<HTMLSelectElement>('select[aria-label="母语"]')!
+    expect(nativeSelect.value).toBe('auto')
+    expect(nativeSelect.options[0].textContent).toBe('跟随目标语言（简体中文）')
+
     const select = root.querySelector<HTMLSelectElement>('select[aria-label="目标语言"]')!
     select.value = 'ja'
     select.dispatchEvent(new Event('change'))
     await settle()
     expect(store[KeyTranslateTargetLang]).toBe('ja')
+    expect(nativeSelect.options[0].textContent).toBe('跟随目标语言（日语）')
+
+    // 单独修改母语应写入存储
+    nativeSelect.value = 'en'
+    nativeSelect.dispatchEvent(new Event('change'))
+    await settle()
+    expect(store[KeyTranslateNativeLang]).toBe('en')
+
+    // 关闭「X 长文左右对照工作台」后应隐藏母语行
+    const articleToggle = root.querySelector<HTMLButtonElement>('[role="switch"][aria-label="X 长文左右对照工作台"]')!
+    articleToggle.click()
+    await settle()
+    expect(store[KeyTranslateArticleStudioEnabled]).toBe('off')
+    expect(root.querySelector('select[aria-label="母语"]')).toBeNull()
 
     // 点击「测试翻译」应先请求权限再发后台测试消息
     const testBtn = Array.from(root.querySelectorAll<HTMLButtonElement>('button'))
@@ -207,6 +227,49 @@ describe('翻译、字幕与 ASR 设置界面', () => {
     expect(store[KeyAsrModel]).toBe(OPENROUTER_NEMOTRON_MODEL)
     expect(store[KeyAsrChunkSeconds]).toBe(5)
     expect(root.textContent).toContain('已授权并保存语音识别配置')
+
+    // 测试连接成功：同步请求权限、发送表单配置并保存
+    sendMessageMock.mockImplementationOnce(async (msg: { type?: string }) => {
+      if (msg?.type === TRANSLATE_MSG.TEST_ASR) {
+        return { ok: true, data: { provider: 'openrouter', model: OPENROUTER_NEMOTRON_MODEL, durationMs: 245 } }
+      }
+      return { ok: true }
+    })
+    permissionsRequestMock.mockClear()
+    sendMessageMock.mockClear()
+    keyInput.value = 'sk-or-tested'
+    keyInput.dispatchEvent(new Event('input'))
+    await settle()
+
+    const testBtn = root.querySelector<HTMLButtonElement>('[data-action="test-asr"]')!
+    testBtn.click()
+    await settle()
+
+    expect(permissionsRequestMock).toHaveBeenCalledWith({ origins: ['https://openrouter.ai/*'] })
+    expect(sendMessageMock).toHaveBeenCalledWith({
+      type: TRANSLATE_MSG.TEST_ASR,
+      payload: {
+        asrConfig: {
+          provider: 'openrouter',
+          apiKey: 'sk-or-tested',
+          apiHost: '',
+          model: OPENROUTER_NEMOTRON_MODEL,
+        },
+      },
+    })
+    expect(store[KeyAsrApiKey]).toBe('sk-or-tested')
+    expect(root.textContent).toContain('连接可用')
+
+    // 测试连接失败：提示失败且不覆盖已保存的有效 Key
+    sendMessageMock.mockImplementationOnce(async () => ({ ok: false, error: 'Unauthorized' }))
+    keyInput.value = 'sk-or-bad'
+    keyInput.dispatchEvent(new Event('input'))
+    await settle()
+
+    testBtn.click()
+    await settle()
+    expect(root.textContent).toContain('测试失败：Unauthorized')
+    expect(store[KeyAsrApiKey]).toBe('sk-or-tested')
   })
 
   it('英文界面下翻译、字幕二级详情页与 ASR 卡片均无残留中文', async () => {

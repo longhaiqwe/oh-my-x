@@ -4,6 +4,7 @@
 // 2026-10-22 在真实页面确认：推文数据里有 conversation_id_str、in_reply_to_status_id_str 和
 // in_reply_to_screen_name，在推文元素往上第 13 层组件的 props 里；帖子页底部「发现更多」里的推文，
 // 对话 ID 和主帖的不同。
+import { findTweets, X_WEB_TWEET } from './x-dom'
 import { extractTweetId } from './parse-tweet'
 
 /** 属性写入时对应的推文 ID；X 把元素复用给别的推文时，据此认出属性已经过时 */
@@ -78,18 +79,43 @@ export function tweetLinkFromFiber(article: Element, tweetId: string): TweetLink
   return undefined
 }
 
+/** Index conversations observed in timeline/detail responses by their exact tweet ID. */
+export function cacheReplyTargets(payload: unknown, cache: Map<string, TweetLink>) {
+  const pending = [payload]
+  while (pending.length) {
+    const node = pending.pop()
+    if (!node || typeof node !== 'object') continue
+    const record = node as Record<string, unknown>
+    const id = record.rest_id ?? record.id_str
+    if (typeof id === 'string' && TWEET_ID_RE.test(id)) {
+      const link = findTweetLink(record, id, 6)
+      if (link) {
+        cache.delete(id)
+        cache.set(id, link)
+      }
+    }
+    for (const [key, value] of Object.entries(record)) {
+      if (!SKIP_KEYS.has(key) && value && typeof value === 'object') pending.push(value)
+    }
+  }
+  while (cache.size > 4000) cache.delete(cache.keys().next().value!)
+}
+
 // 每个元素、每条推文只找一次：找不到的不会因为页面每次变化都再翻一遍
 const attempted = new WeakMap<Element, string>()
 
 /** 拦截脚本调用：给对话页上的推文写上对话 ID、被回复推文的 ID 和作者用户名 */
-export function annotateReplyTargets(root: ParentNode = document) {
+export function annotateReplyTargets(root: ParentNode = document, cache?: ReadonlyMap<string, TweetLink>) {
   const path = location.pathname
   if (!/\/status\/\d+/.test(path) && !/^\/i\/decks(\/|$)/.test(path)) return
-  for (const article of Array.from(root.querySelectorAll<HTMLElement>('article[data-testid="tweet"]'))) {
+  for (const article of findTweets(root)) {
     const id = extractTweetId(article)
-    if (!id || article.getAttribute(REPLY_OF_ATTR) === id || attempted.get(article) === id) continue
-    attempted.set(article, id)
-    const link = tweetLinkFromFiber(article, id)
+    if (!id || article.getAttribute(REPLY_OF_ATTR) === id) continue
+    let link = cache?.get(id)
+    if (!link && !article.matches(X_WEB_TWEET) && attempted.get(article) !== id) {
+      attempted.set(article, id)
+      link = tweetLinkFromFiber(article, id)
+    }
     if (!link) continue
     article.setAttribute(REPLY_OF_ATTR, id)
     article.setAttribute(CONVERSATION_ATTR, link.conversationId)

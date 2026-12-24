@@ -142,9 +142,12 @@ describe('extractNavItems', () => {
 })
 
 describe('STATIC_NAV_ITEMS', () => {
-  it('contains exactly 12 navigation items', () => {
-    // 创作者工作室已被 X 收进「更多」菜单，不再提供开关；Radar、灵感是插件添加的入口
-    expect(STATIC_NAV_ITEMS.length).toBe(12)
+  it('contains exactly 16 navigation items', () => {
+    // 12 个原生入口（含呼叫、创作者工作室）+ 4 个插件入口（收藏、我的列表、Radar、灵感）
+    expect(STATIC_NAV_ITEMS.length).toBe(16)
+    expect(STATIC_NAV_ITEMS.map((item) => item.id)).toEqual(
+      expect.arrayContaining(['calls', 'creatorStudio', 'favorites', 'quickListsNav']),
+    )
   })
 
   it('contains valid and unique storage keys defined in allSettingsKeys', () => {

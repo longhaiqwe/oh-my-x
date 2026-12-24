@@ -298,4 +298,94 @@ describe('user-followers 模块 DOM 徽章渲染测试', () => {
     const articleBadges = document.querySelectorAll('#article-tweet-1 .' + FOLLOWER_BADGE_CLASS)
     expect(articleBadges.length).toBe(1)
   })
+
+  it('x-web 个人主页无缓存时从页头回填粉丝数到推文，且绝不在「加入于」旁挂载徽章', async () => {
+    dom.window.history.replaceState({}, '', '/kayshen_xu')
+    delete userMetricsMemory['kayshen_xu']
+    document.body.innerHTML = `<div data-app-frame>
+      <main>
+        <div class="profile-shell">
+          <div class="profile-header">
+            <img src="https://pbs.twimg.com/profile_banners/1490880887206006790/1793070681/1500x500" alt="banner" />
+            <a href="/kayshen_xu/photo"><img alt="@kayshen_xu" /></a>
+            <button aria-label="取消关注 @kayshen_xu">正在关注</button>
+            <h1>xkayshen（K 神）</h1>
+            <span>@kayshen_xu</span>
+            <div class="meta-row">
+              <a href="/kayshen_xu/about" id="joined-link">加入于 2022年2月</a>
+            </div>
+            <a href="/kayshen_xu/following">1,034 正在关注</a>
+            <a href="/kayshen_xu/verified_followers">2,090 关注者</a>
+          </div>
+          <div role="tablist"><a role="tab" href="/kayshen_xu">帖子</a></div>
+          <div role="article" data-href="/kayshen_xu/status/2134627867803983881" aria-labelledby="t1-author t1-text t1-counts">
+            <div id="t1-author">
+              <a href="/kayshen_xu"><span>xkayshen（K 神）</span></a>
+              <a href="/kayshen_xu"><span>@kayshen_xu</span></a>
+            </div>
+            <div id="t1-text">测试推文</div>
+            <div id="t1-counts" role="group"></div>
+          </div>
+        </div>
+      </main>
+    </div>`
+
+    await updateUserFollowerBadges('all')
+
+    expect(document.querySelector('.profile-header .' + FOLLOWER_BADGE_CLASS)).toBeNull()
+    expect(document.querySelector('#joined-link')?.parentElement?.querySelector('.' + FOLLOWER_BADGE_CLASS)).toBeNull()
+    const tweetBadge = document.querySelector('#t1-author .' + FOLLOWER_BADGE_CLASS)
+    expect(tweetBadge).not.toBeNull()
+    expect(tweetBadge?.textContent).toContain('2090 粉丝')
+    expect(tweetBadge?.getAttribute('title')).toBe('粉丝: 2,090 · 关注: 1,034')
+    expect(userMetricsMemory['kayshen_xu']?.restId).toBe('1490880887206006790')
+  })
+
+  it('x-web 个人主页 @handle 行显示彩色分级粉丝徽章，并可升级为 Fiber 精确粉丝数', async () => {
+    dom.window.history.replaceState({}, '', '/xueyu1125')
+    delete userMetricsMemory['xueyu1125']
+    document.body.innerHTML = `<div data-app-frame>
+      <main>
+        <div class="profile-shell">
+          <div class="profile-header">
+            <div class="min-w-0 flex flex-col items-start" id="xueyu-name-block">
+              <span><h1 class="inline">雪瑜</h1></span>
+              <span class="flex items-center gap-2" id="xueyu-handle-row">
+                <span dir="ltr">@xueyu1125</span>
+                <div>关注了你</div>
+              </span>
+            </div>
+            <a href="/xueyu1125/following">3,398 正在关注</a>
+            <a href="/xueyu1125/verified_followers">1.1万 关注者</a>
+          </div>
+          <div role="tablist"><a role="tab" href="/xueyu1125">帖子</a></div>
+        </div>
+      </main>
+    </div>`
+
+    await updateUserFollowerBadges('all')
+    const headerBadge = document.querySelector<HTMLElement>('#xueyu-handle-row .' + FOLLOWER_BADGE_CLASS + '[data-xf-profile-header-badge="1"]')
+    expect(headerBadge).not.toBeNull()
+    expect(headerBadge?.textContent).toContain('1.1万 粉丝')
+
+    // 模拟 MAIN world Fiber 探针写回精确粉丝数
+    const main = document.querySelector('main')!
+    main.setAttribute('data-xf-screen-name', 'xueyu1125')
+    main.setAttribute('data-xf-followers-count', '11901')
+    main.setAttribute('data-xf-following-count', '3398')
+
+    await updateUserFollowerBadges('all')
+    const upgraded = document.querySelector<HTMLElement>('#xueyu-handle-row .' + FOLLOWER_BADGE_CLASS + '[data-xf-profile-header-badge="1"]')
+    expect(upgraded?.textContent).toContain('1.19万 粉丝')
+    expect(upgraded?.getAttribute('title')).toBe('粉丝: 11,901 · 关注: 3,398')
+
+    // 切到 list 或 off 模式时清理页头徽章
+    await updateUserFollowerBadges('list')
+    expect(document.querySelector('[data-xf-profile-header-badge="1"]')).toBeNull()
+    await updateUserFollowerBadges('all')
+    expect(document.querySelector('[data-xf-profile-header-badge="1"]')).not.toBeNull()
+    dom.window.history.replaceState({}, '', '/home')
+    await updateUserFollowerBadges('all')
+    expect(document.querySelector('[data-xf-profile-header-badge="1"]')).toBeNull()
+  })
 })

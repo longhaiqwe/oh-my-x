@@ -126,9 +126,9 @@ function ensureStyles() {
 /** 当前搜索页的标签栏（nav）；标签链接指向搜索页或话题标签页才算 */
 function findSearchTabs(): HTMLElement | null {
   const tab = document.querySelector<HTMLElement>(
-    '[data-testid="primaryColumn"] nav [role="tab"][href^="/search?"], [data-testid="primaryColumn"] nav [role="tab"][href^="/hashtag/"]',
+    '[data-testid="primaryColumn"] nav [role="tab"][href^="/search?"], [data-testid="primaryColumn"] nav [role="tab"][href^="/hashtag/"], [data-app-frame] main [role="tablist"]',
   )
-  return tab?.closest<HTMLElement>('nav') ?? null
+  return tab?.closest<HTMLElement>('nav') ?? tab?.closest<HTMLElement>('[role="tablist"]') ?? null
 }
 
 function currentState() {

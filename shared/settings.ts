@@ -1,11 +1,14 @@
 import { normalizeRepostPresets, parseRepostStyles } from './ai-repost-presets'
+import { parseAiServiceProfiles, serializeAiServiceProfiles } from './ai-service'
 import {
   KeyAudienceEnabled,
   KeyNotificationCardsEnabled,
   KeyRewindEnabled, KeyRewindNav, KeyRewindOcr,
   KeyArticlesButton,
   KeyBookmarksButton,
+  KeyCallsButton,
   KeyCommunitiesButton,
+  KeyCreatorStudioButton,
   KeyChatMoneyButton,
   KeyExploreButton,
   KeyExtensionStatus,
@@ -52,6 +55,7 @@ import {
   KeyViralShowLevels,
   KeyViralShowBadge,
   KeyArticleToc,
+  KeyArticleTopStats,
   KeySearchDefaultLatest,
   KeySearchFilterBar,
   KeySearchAskGrok,
@@ -72,6 +76,7 @@ import {
   KeyRepliesSortOrder,
   KeyAutoLikeOnReply,
   KeyFavoriteBloggersEnabled,
+  KeyFavoriteBloggersNavEnabled,
   KeyQuickInteraction,
   KeyQuickInteractionDock,
   KeyUserFollowerCount,
@@ -82,6 +87,7 @@ import {
   KeyAiServiceBaseUrl,
   KeyAiServiceApiKey,
   KeyAiServiceModel,
+  KeyAiServiceProfiles,
   KeyAiRepostModel,
   KeyAiRepostCustomPrompt,
   KeyAiRepostStylePrompt,
@@ -96,6 +102,7 @@ import {
   KeyTranslateParagraphAuto,
   KeyTranslateArticleStudioEnabled,
   KeyTranslateTargetLang,
+  KeyTranslateNativeLang,
   KeyTranslateModel,
   KeySubtitleEnabled,
   KeySubtitleDisplayMode,
@@ -126,7 +133,13 @@ export type UserFollowerCountMode = 'all' | 'list' | 'off'
 /** AI 打分的自动判断范围：只我的帖子 / 所有对话页 / 不自动 */
 export type SpamAiAutoScope = 'own' | 'all' | 'off'
 export type TranslateTweetMode = 'bilingual' | 'target-only'
-export type TranslateTargetLang = 'zh-CN' | 'zh-TW' | 'ja' | 'ko' | 'en'
+export const TRANSLATE_LANG_CODES = ['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de'] as const
+export type TranslateTargetLang = (typeof TRANSLATE_LANG_CODES)[number]
+export type TranslateNativeLang = 'auto' | TranslateTargetLang
+
+export function isTranslateLangCode(value: unknown): value is TranslateTargetLang {
+  return typeof value === 'string' && (TRANSLATE_LANG_CODES as readonly string[]).includes(value)
+}
 export type SubtitleDisplayMode = 'bilingual' | 'target-only' | 'source-only'
 export type SubtitlePreparationModeSetting = 'complete' | 'realtime'
 export type SubtitleSourceLang = 'auto' | 'en' | 'zh' | 'ja' | 'ko'
@@ -148,6 +161,7 @@ export interface ExtensionSettings {
   [KeyExploreButton]: ToggleValue
   [KeyNotificationsButton]: ToggleValue
   [KeyMessagesButton]: ToggleValue
+  [KeyCallsButton]: ToggleValue
   [KeyGrokButton]: ToggleValue
   [KeyXPremiumButton]: ToggleValue
   [KeyListsButton]: ToggleValue
@@ -158,6 +172,7 @@ export interface ExtensionSettings {
   [KeyTopicsButton]: ToggleValue
   [KeyVerifiedOrgsButton]: ToggleValue
   [KeyProfileButton]: ToggleValue
+  [KeyCreatorStudioButton]: ToggleValue
   [KeyChatMoneyButton]: ToggleValue
   [KeyMoreMenuButton]: ToggleValue
   [KeyRadarButton]: ToggleValue
@@ -187,6 +202,7 @@ export interface ExtensionSettings {
   [KeyViralShowLevels]: string
   [KeyViralShowBadge]: ToggleValue
   [KeyArticleToc]: ToggleValue
+  [KeyArticleTopStats]: ToggleValue
   [KeySearchDefaultLatest]: ToggleValue
   [KeySearchFilterBar]: ToggleValue
   [KeySearchAskGrok]: ToggleValue
@@ -207,6 +223,7 @@ export interface ExtensionSettings {
   [KeyRepliesSortOrder]: 'default' | 'newest' | 'oldest'
   [KeyAutoLikeOnReply]: ToggleValue
   [KeyFavoriteBloggersEnabled]: ToggleValue
+  [KeyFavoriteBloggersNavEnabled]: ToggleValue
   [KeyQuickInteraction]: ToggleValue
   [KeyQuickInteractionDock]: ToggleValue
   [KeyViewCount]: ToggleValue
@@ -217,6 +234,7 @@ export interface ExtensionSettings {
   [KeyAiServiceBaseUrl]: string
   [KeyAiServiceApiKey]: string
   [KeyAiServiceModel]: string
+  [KeyAiServiceProfiles]: string
   [KeyAiRepostModel]: string
   [KeyAiRepostCustomPrompt]: string
   [KeyAiRepostStylePrompt]: string
@@ -231,6 +249,7 @@ export interface ExtensionSettings {
   [KeyTranslateParagraphAuto]: ToggleValue
   [KeyTranslateArticleStudioEnabled]: ToggleValue
   [KeyTranslateTargetLang]: TranslateTargetLang
+  [KeyTranslateNativeLang]: TranslateNativeLang
   [KeyTranslateModel]: string
   [KeySubtitleEnabled]: ToggleValue
   [KeySubtitleDisplayMode]: SubtitleDisplayMode
@@ -260,6 +279,7 @@ const TOGGLE_KEYS = new Set<string>([
   KeyExploreButton,
   KeyNotificationsButton,
   KeyMessagesButton,
+  KeyCallsButton,
   KeyGrokButton,
   KeyXPremiumButton,
   KeyListsButton,
@@ -270,6 +290,7 @@ const TOGGLE_KEYS = new Set<string>([
   KeyTopicsButton,
   KeyVerifiedOrgsButton,
   KeyProfileButton,
+  KeyCreatorStudioButton,
   KeyChatMoneyButton,
   KeyMoreMenuButton,
   KeyRadarButton,
@@ -285,6 +306,7 @@ const TOGGLE_KEYS = new Set<string>([
   KeyViralEnableHighlight,
   KeyViralShowBadge,
   KeyArticleToc,
+  KeyArticleTopStats,
   KeySearchDefaultLatest,
   KeySearchFilterBar,
   KeySearchAskGrok,
@@ -301,6 +323,7 @@ const TOGGLE_KEYS = new Set<string>([
   KeySortRepliesByTime,
   KeyAutoLikeOnReply,
   KeyFavoriteBloggersEnabled,
+  KeyFavoriteBloggersNavEnabled,
   KeyQuickInteraction,
   KeyQuickInteractionDock,
   KeyViewCount,
@@ -454,7 +477,9 @@ export function normalizeSettings(raw: Partial<Record<string, unknown>> = {}): E
     } else if (key === KeyTranslateTweetMode) {
       result[key] = value === 'bilingual' || value === 'target-only' ? value : fallback
     } else if (key === KeyTranslateTargetLang) {
-      result[key] = value === 'zh-CN' || value === 'zh-TW' || value === 'ja' || value === 'ko' || value === 'en' ? value : fallback
+      result[key] = isTranslateLangCode(value) ? value : fallback
+    } else if (key === KeyTranslateNativeLang) {
+      result[key] = value === 'auto' || isTranslateLangCode(value) ? value : fallback
     } else if (key === KeySubtitleDisplayMode) {
       result[key] = value === 'bilingual' || value === 'target-only' || value === 'source-only' ? value : fallback
     } else if (key === KeySubtitlePreparationMode) {
@@ -470,6 +495,8 @@ export function normalizeSettings(raw: Partial<Record<string, unknown>> = {}): E
       result[key] = key === KeyAiRepostOptionA ? selected.optionA : selected.optionB
     } else if (key === KeyAiRepostStyles) {
       result[key] = JSON.stringify(parseRepostStyles(value))
+    } else if (key === KeyAiServiceProfiles) {
+      result[key] = serializeAiServiceProfiles(parseAiServiceProfiles(value))
     } else if (key === KeyUiLanguage) {
       result[key] = normalizeLanguageSetting(value)
     } else if (key === KeyNavigationButtonsLabels) {

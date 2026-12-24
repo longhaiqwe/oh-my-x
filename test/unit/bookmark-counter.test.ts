@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import timeline from '../fixtures/x-web/timeline.html?raw'
 import {
   applyBookmarkCountToButton,
   getContextTweetOrArticleId,
@@ -316,5 +317,91 @@ describe('bookmark-counter feature', () => {
     setBookmarkCountEnabled(true)
     updateBookmarkCounters()
     expect(btn.querySelector('.xf-bookmark-counter')?.textContent?.trim()).toBe('32')
+  })
+
+  describe('x-web engagement bar', () => {
+    beforeEach(() => {
+      document.body.innerHTML = timeline
+    })
+
+    it('keeps a single bookmark counter inside button pill across repeated updates', () => {
+      const group = document.querySelector<HTMLElement>('#post-counts')!
+      const bookmarkBtn = group.querySelector<HTMLElement>('[data-engagement-action="bookmark"] button')!
+      const pill = bookmarkBtn.querySelector<HTMLElement>('.x-engagement-pill')!
+      const rightContainer = group.lastElementChild as HTMLElement
+      const shareBtn = rightContainer.querySelector<HTMLElement>('[data-engagement-action="share"]')!
+
+      for (let i = 0; i < 5; i++) {
+        updateBookmarkCounters()
+      }
+
+      const counters = group.querySelectorAll('.xf-bookmark-counter')
+      expect(counters).toHaveLength(1)
+      expect(pill.contains(counters[0])).toBe(true)
+      expect(counters[0].textContent?.trim()).toBe('81')
+      expect(counters[0].className.startsWith('xf-')).toBe(true)
+      expect(rightContainer.lastElementChild).toBe(shareBtn)
+      expect(bookmarkBtn.closest('[data-engagement-action="bookmark"]')?.getAttribute('style')).toBeNull()
+      expect(rightContainer.getAttribute('style')).toBeNull()
+    })
+
+    it('removes leaked bookmark counter nodes outside the bookmark button', () => {
+      const group = document.querySelector<HTMLElement>('#post-counts')!
+      const rightContainer = group.lastElementChild as HTMLElement
+      const leaked = document.createElement('div')
+      leaked.className = 'css-146c3p1 xf-bookmark-counter'
+      leaked.textContent = '5'
+      rightContainer.append(leaked.cloneNode(true), leaked)
+
+      updateBookmarkCounters()
+
+      const counters = group.querySelectorAll('.xf-bookmark-counter')
+      expect(counters).toHaveLength(1)
+      expect(group.querySelector('[data-engagement-action="bookmark"] button .x-engagement-pill')?.contains(counters[0])).toBe(true)
+    })
+
+    it('does not duplicate bookmark counter on x-web detail page with native count', () => {
+      const group = document.querySelector<HTMLElement>('#post-counts')!
+      const pill = group.querySelector<HTMLElement>('[data-engagement-action="bookmark"] button .x-engagement-pill')!
+      pill.insertAdjacentHTML('beforeend', '<span class="inline-flex tabular-nums"><span class="x-animated-count-visual">171</span></span>')
+      group.setAttribute('aria-label', '105 条回复、165 转帖、1315 次点赞、171 次收藏、159580 次观看')
+
+      updateBookmarkCounters()
+
+      expect(group.querySelectorAll('.xf-bookmark-counter')).toHaveLength(0)
+    })
+
+    it('hides stale counter when x-web group aria-label has no bookmark count', () => {
+      const group = document.querySelector<HTMLElement>('#post-counts')!
+      updateBookmarkCounters()
+      const counter = group.querySelector<HTMLElement>('.xf-bookmark-counter')!
+      expect(counter.textContent?.trim()).toBe('81')
+
+      group.setAttribute('aria-label', '7 条回复、18 转帖、54 次点赞')
+      updateBookmarkCounters()
+      expect(counter.hidden).toBe(true)
+      expect(counter.style.display).toBe('none')
+    })
+
+    it('updates cleanly on click and restores cleanly when disabled', () => {
+      const group = document.querySelector<HTMLElement>('#post-counts')!
+      const bookmarkBtn = group.querySelector<HTMLElement>('[data-engagement-action="bookmark"] button')!
+      updateBookmarkCounters()
+
+      // 模拟取消收藏（aria-label 已更新）
+      bookmarkBtn.setAttribute('aria-label', '收藏')
+      bookmarkBtn.setAttribute('aria-pressed', 'false')
+      group.setAttribute('aria-label', '7 条回复、18 转帖、54 次点赞、80 次收藏')
+      bookmarkBtn.click()
+      vi.advanceTimersByTime(60)
+      expect(bookmarkBtn.querySelector('.xf-bookmark-counter')?.textContent?.trim()).toBe('80')
+
+      // 模拟关闭收藏量
+      setBookmarkCountEnabled(false)
+      expect(group.querySelectorAll('.xf-bookmark-counter')).toHaveLength(0)
+      expect(document.getElementById('xf-bookmark-counter-styles')).toBeNull()
+      expect(group.querySelector('[data-engagement-action="bookmark"]')?.getAttribute('style')).toBeNull()
+      expect(group.lastElementChild?.getAttribute('style')).toBeNull()
+    })
   })
 })

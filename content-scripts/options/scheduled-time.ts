@@ -378,11 +378,20 @@ export function getScheduledRelativeTime(text: string): string | null {
 /**
  * 清除页面上由排期全景功能注入的所有 DOM 元素与样式
  */
+function scheduledCards(): Element[] {
+  const legacy = [...document.querySelectorAll('[data-testid="unsentTweet"]')]
+  if (legacy.length || !/^\/compose\/post\/unsent\/scheduled\/?$/.test(location.pathname)) return legacy
+  return [...document.querySelectorAll('[data-app-frame] main article, [data-app-frame] main [role="listitem"], [role="dialog"] [role="listitem"]')]
+    .filter(card => !card.matches('[role="none"]') && !card.querySelector('article time[datetime], [role="listitem"] time[datetime]') &&
+      Boolean(card.querySelector('time[datetime]')))
+}
+
 export function removeScheduledPanorama() {
   document.querySelectorAll('.xf-schedule-picker-overview').forEach((el) => el.remove())
   document.querySelectorAll('.xf-modal-header-right-badge').forEach((el) => el.remove())
   document.querySelectorAll('.xf-scheduled-right-box').forEach((el) => el.remove())
-  document.querySelectorAll('[data-testid="unsentTweet"]').forEach((card) => {
+  scheduledCards().forEach((card) => {
+    if (!card.matches('[data-testid="unsentTweet"]')) return
     const cardEl = card as HTMLElement
     cardEl.style.backgroundColor = ''
     cardEl.style.borderTop = ''
@@ -408,21 +417,22 @@ export async function addScheduledRelativeTimes(state?: string | number | boolea
         return
       }
     }
-    const unsentTweets = document.querySelectorAll('[data-testid="unsentTweet"]')
+    const unsentTweets = scheduledCards()
     if (unsentTweets.length) {
       const scheduledItems: Array<{ card: HTMLElement, date: Date, textSpan: Element }> = []
 
       unsentTweets.forEach((card) => {
         const cardEl = card as HTMLElement
-        const textSpan = Array.from(cardEl.querySelectorAll('span, div')).find(el => {
+        const time = cardEl.querySelector<HTMLTimeElement>('time[datetime]')
+        const textSpan = time || Array.from(cardEl.querySelectorAll('span, div')).find(el => {
           return el.children.length === 0 && (el.textContent?.includes('将于') || el.textContent?.includes('Will send on'))
         })
 
         if (!textSpan) return
 
         const textContent = textSpan.textContent || ''
-        const date = parseScheduledTimeString(textContent)
-        if (date) {
+        const date = time?.dateTime ? new Date(time.dateTime) : parseScheduledTimeString(textContent)
+        if (date && Number.isFinite(date.getTime())) {
           scheduledItems.push({ card: cardEl, date, textSpan })
         }
       })
@@ -445,35 +455,38 @@ export async function addScheduledRelativeTimes(state?: string | number | boolea
           const relTimeStr = formatRelativePublishTime(date, now)
           const gapStr = isFirst ? '' : formatDurationGap(gapMs)
 
-          card.style.backgroundColor = theme.bg
-          card.style.borderTop = `1px solid ${theme.borderColor}55`
-          card.style.borderBottom = `1px solid ${theme.borderColor}55`
-          card.style.transition = 'background-color 0.2s ease, border-color 0.2s ease'
-
-          if (card.parentElement && card.parentElement.tagName === 'BUTTON') {
-            const btn = card.parentElement as HTMLElement
-            btn.style.backgroundColor = 'transparent'
-          }
-
+          const legacy = card.matches('[data-testid="unsentTweet"]')
           const dirEl = (textSpan.closest('div[dir="ltr"]') || textSpan.parentElement) as HTMLElement
-          const leftBox = (dirEl.parentElement as HTMLElement) || dirEl
-          const topRow = (leftBox.parentElement as HTMLElement) || leftBox
+          const leftBox = dirEl.parentElement || dirEl
+          const topRow = legacy ? leftBox.parentElement || leftBox : textSpan.parentElement || card
 
-          // 布局样式每 tick 相同，只在首次设置一次，避免 cssText += 无限增长
-          if (!card.dataset.xfLayoutStyled) {
-            card.dataset.xfLayoutStyled = '1'
-            topRow.style.cssText += 'display: flex !important; flex-direction: row !important; justify-content: space-between !important; align-items: center !important; width: 100% !important;'
-            leftBox.style.cssText += 'display: inline-flex !important; align-items: center !important; flex-shrink: 1 !important; overflow: hidden !important;'
-            dirEl.style.cssText += 'display: inline-flex !important; align-items: center !important; gap: 4px !important;'
-          }
+          if (legacy) {
+            card.style.backgroundColor = theme.bg
+            card.style.borderTop = `1px solid ${theme.borderColor}55`
+            card.style.borderBottom = `1px solid ${theme.borderColor}55`
+            card.style.transition = 'background-color 0.2s ease, border-color 0.2s ease'
 
-          if (topRow.parentElement && topRow.parentElement !== card) {
-            (topRow.parentElement as HTMLElement).style.width = '100%'
+            if (card.parentElement && card.parentElement.tagName === 'BUTTON') {
+              const btn = card.parentElement as HTMLElement
+              btn.style.backgroundColor = 'transparent'
+            }
+
+            // 布局样式每 tick 相同，只在首次设置一次，避免 cssText += 无限增长
+            if (!card.dataset.xfLayoutStyled) {
+              card.dataset.xfLayoutStyled = '1'
+              topRow.style.cssText += 'display: flex !important; flex-direction: row !important; justify-content: space-between !important; align-items: center !important; width: 100% !important;'
+              leftBox.style.cssText += 'display: inline-flex !important; align-items: center !important; flex-shrink: 1 !important; overflow: hidden !important;'
+              dirEl.style.cssText += 'display: inline-flex !important; align-items: center !important; gap: 4px !important;'
+            }
+
+            if (topRow.parentElement && topRow.parentElement !== card) {
+              (topRow.parentElement as HTMLElement).style.width = '100%'
+            }
           }
 
           let rightBox = topRow.querySelector('.xf-scheduled-right-box') as HTMLElement | null
           if (!rightBox) {
-            rightBox = document.createElement('div')
+            rightBox = document.createElement(legacy ? 'div' : 'span')
             rightBox.className = 'xf-scheduled-right-box'
             topRow.appendChild(rightBox)
           }
@@ -506,7 +519,7 @@ export async function addScheduledRelativeTimes(state?: string | number | boolea
             line-height: 16px !important;
             white-space: nowrap !important;
           `
-          relBadge.textContent = relTimeStr
+          if (relBadge.textContent !== relTimeStr) relBadge.textContent = relTimeStr
 
           let gapBadge = rightBox.querySelector('.xf-scheduled-gap-badge') as HTMLElement | null
           if (isFirst) {
@@ -530,7 +543,7 @@ export async function addScheduledRelativeTimes(state?: string | number | boolea
               line-height: 16px !important;
               white-space: nowrap !important;
             `
-            gapBadge.textContent = gapText
+            if (gapBadge.textContent !== gapText) gapBadge.textContent = gapText
           }
         })
       }
@@ -562,10 +575,12 @@ export function getPickedTimeFromModal(modal: Element): Date | null {
       if (!isNaN(dt.getTime())) return dt
     }
 
-    const dateInput = modal.querySelector('input[type="date"]') as HTMLInputElement | null
+    const dateInput = modal.querySelector<HTMLInputElement>('input[type="date"]')
+    const dateValue = dateInput?.value || modal.querySelector('[data-date][aria-selected="true"]')?.getAttribute('data-date')
+    if (dateValue && !/^\d{4}-\d{2}-\d{2}$/.test(dateValue)) return null
     const timeInput = modal.querySelector('input[type="time"]') as HTMLInputElement | null
-    if (dateInput?.value && timeInput?.value) {
-      const [y, m, d] = dateInput.value.split('-').map(Number)
+    if (dateValue && timeInput?.value) {
+      const [y, m, d] = dateValue.split('-').map(Number)
       const [h, min] = timeInput.value.split(':').map(Number)
       const dt = new Date(y, m - 1, d, h, min, 0)
       if (!isNaN(dt.getTime())) return dt
@@ -636,19 +651,21 @@ export async function attachSchedulePickerOverview() {
     const modals = Array.from(document.querySelectorAll('div[role="dialog"], div[aria-modal="true"]'))
     const scheduleModal = modals.find((modal) => {
       const headerText = modal.querySelector('#modal-header')?.textContent || modal.textContent || ''
-      return (headerText.includes('安排表') || headerText.includes('Schedule')) && modal.querySelector('#SELECTOR_1, #SELECTOR_4, input[type="date"]')
+      return modal.querySelector('input[type="time"]') && modal.querySelector('input[type="date"], [role="grid"]') ||
+        (headerText.includes('安排表') || headerText.includes('Schedule')) && modal.querySelector('#SELECTOR_1, #SELECTOR_4, input[type="date"]')
     }) as HTMLElement | null
 
     if (!scheduleModal) return
 
     const timezoneSection = findTimezoneSection(scheduleModal)
-    if (!timezoneSection) return
+    if (!timezoneSection && !scheduleModal.querySelector('input[type="time"]')) return
 
     let overviewContainer = scheduleModal.querySelector('.xf-schedule-picker-overview') as HTMLElement | null
     if (!overviewContainer) {
       overviewContainer = document.createElement('div')
       overviewContainer.className = 'xf-schedule-picker-overview'
-      timezoneSection.insertAdjacentElement('afterend', overviewContainer)
+      if (timezoneSection) timezoneSection.insertAdjacentElement('afterend', overviewContainer)
+      else scheduleModal.append(overviewContainer)
 
       // 绑定表单变动监听，实现实时变动重绘
       const handleModalChange = () => renderSchedulePickerOverview(scheduleModal, overviewContainer!)

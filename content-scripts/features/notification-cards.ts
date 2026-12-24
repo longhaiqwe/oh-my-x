@@ -1,3 +1,4 @@
+import { findTweets, getTweetSection } from '../../shared/x-dom'
 import { KeyNotificationCardsEnabled, KeyNotificationCardsView, KeyNotificationCardsOnlyReplies, KeyNotificationCardsOnlyUnread } from '../../storage-keys'
 import { getLocale, onLocaleChange, t, type MessageKey } from '../../shared/i18n'
 import {
@@ -7,7 +8,7 @@ import {
 import { getStorage } from '../utilities/storage'
 import { getThemeColors } from '../utilities/colors'
 import { getXFontFamily } from '../utilities/xTypography'
-import { findNotificationTimeline, getNotificationAccount, parseNotificationArticle } from './notification-parser'
+import { findNotificationTimeline, getNotificationAccount, notificationRows, NOTIFICATION_ROW, parseNotificationArticle } from './notification-parser'
 import { createNotificationProfileHover, findNotificationProfile } from './notification-profile'
 import { ensureNotificationStyles } from './notification-cards-style'
 import { prepareNotificationReply, resumeNotificationReply, cancelNotificationReply } from './notification-reply'
@@ -129,7 +130,7 @@ function postAlertsHtml(alerts: NotificationEntry[]) {
 function openPostAlert(id: string) {
   const entry = entries.get(id)
   if (!entry || entry.kind !== 'post' || !state) return
-  const article = [...(timeline?.querySelectorAll<HTMLElement>('article[data-testid="notification"]') || [])]
+  const article = (timeline ? notificationRows(timeline) : [])
     .find(node => parseNotificationArticle(node)?.id === id)
   if (!article) {
     status = t('notifications.postUnavailable'); render(true)
@@ -170,8 +171,8 @@ function replyToEntry(event: MouseEvent, id: string) {
   const postId = entry && replyPostId(entry)
   if (!entry || !postId) { event.preventDefault(); return }
   prepareNotificationReply(entry.url, account)
-  for (const article of timeline?.querySelectorAll('article[data-testid="tweet"]') || []) {
-    const permalink = article.querySelector('time[datetime]')?.closest('a')
+  for (const article of timeline ? findTweets(timeline) : []) {
+    const permalink = (getTweetSection(article, 'time') || article.querySelector('time[datetime]'))?.closest('a')
     if (permalink?.pathname.match(/^\/[A-Za-z0-9_]{1,15}\/status\/(\d+)$/)?.[1] !== postId) continue
     event.preventDefault()
     // 原生帖子链接保留 X 的站内导航；节点回收后则由卡片链接在当前标签页导航。
@@ -340,7 +341,7 @@ function onNativeNotificationClick(event: MouseEvent) {
   if (!enabled || mode !== 'list' || !supportedRoute() || !account || getNotificationAccount() !== account) return
   if (event.type === 'auxclick' ? event.button !== 1 : event.button !== 0) return
   const element = event.target instanceof Element ? event.target : null
-  const article = element?.closest('article[data-testid="notification"], article[data-testid="tweet"]')
+  const article = element?.closest(NOTIFICATION_ROW)
   if (!article || !timeline?.contains(article)) return
   // 头像、菜单、点赞等独立控件不代表打开通知；行本身可以带 role="button"。
   const control = element?.closest('button, [role="button"], input, textarea, select, [contenteditable="true"]')
@@ -544,7 +545,7 @@ async function update() {
   unknownCount = 0
   const cachedPost = [...entries.values()].find(entry => entry.kind === 'post')
   let pagePost: NotificationEntry | undefined
-  for (const article of target.querySelectorAll('article[data-testid="notification"], article[data-testid="tweet"]')) {
+  for (const article of notificationRows(target)) {
     if (article.closest(`#${ROOT_ID}`)) continue
     const entry = parseNotificationArticle(article)
     if (entry?.kind === 'post') {

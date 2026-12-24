@@ -1,3 +1,4 @@
+import { findTweets } from '../../shared/x-dom'
 import {
   KeyRewindEnabled,
   KeyRewindNav,
@@ -20,6 +21,7 @@ import {
 } from '../options/rewind-panel'
 import {
   isNavExpanded,
+  replaceNavEntryIcon,
   stripNavBadges,
   syncNavEntryLayout,
 } from '../utilities/navEntry'
@@ -183,7 +185,7 @@ function ensureNavigation() {
     return
   }
   const home = document.querySelector<HTMLElement>(
-    'header[role="banner"] a[data-testid="AppTabBar_Home_Link"],nav[role="navigation"] a[href="/home"]',
+    'header[role="banner"] a[data-testid="AppTabBar_Home_Link"], nav[role="navigation"] a[href="/home"], [data-app-frame-nav] a[href="/home"]',
   )
   if (home) {
     let entry = document.querySelector<HTMLElement>(selector)
@@ -197,14 +199,11 @@ function ensureNavigation() {
       entry.setAttribute('role', 'button')
       entry.tabIndex = 0
       stripNavBadges(entry)
-      const svg = entry.querySelector('svg')
-      if (svg) {
-        svg.innerHTML = REWIND_ICON
-        svg.setAttribute('viewBox', '0 0 24 24')
-        svg.setAttribute('fill', 'none')
-        svg.setAttribute('stroke', 'currentColor')
-        svg.setAttribute('stroke-width', '1.75')
-      }
+      replaceNavEntryIcon(entry, '0 0 24 24', REWIND_ICON, {
+        fill: 'none',
+        stroke: 'currentColor',
+        'stroke-width': '1.75',
+      })
       const target = entry
       entry.addEventListener('click', (e) => {
         e.preventDefault()
@@ -251,7 +250,7 @@ export function dismissRewindMenu(menu: HTMLElement) {
 // Observe only the menu opened by X's More button; never add to a tweet's dropdown.
 function watchMore(event: Event) {
   const target = event.target as Element
-  if (!target.closest?.('[data-testid="AppTabBar_More_Menu"]') || !nav) return
+  if (!target.closest?.('[data-testid="AppTabBar_More_Menu"], [data-app-frame-nav] button:has([data-icon="icon-more"])') || !nav) return
   const start = Date.now()
   const attempt = () => {
     if (!started) return
@@ -296,9 +295,7 @@ export function runRewind() {
       schedule()
     })
   if (enabled && location.pathname === '/home')
-    for (const article of document.querySelectorAll<HTMLElement>(
-      'article[data-testid="tweet"]',
-    ))
+    for (const article of findTweets())
       if (!observed.has(article)) {
         observed.add(article)
         io?.observe(article)

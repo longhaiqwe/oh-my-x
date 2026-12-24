@@ -7,7 +7,7 @@ export async function chatAPIError(response: Response, provider: string, apiKey:
   const prefix = `${provider} API error ${response.status}`
   try {
     const data = await response.json()
-    const error = data?.error
+    const error = Array.isArray(data) ? data[0]?.error : data?.error
     if (typeof error?.message !== 'string' || !error.message.trim()) return new Error(prefix)
     const details = ['param', 'code']
       .filter((key) => typeof error[key] === 'string' && error[key])

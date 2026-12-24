@@ -1,3 +1,4 @@
+import { closestTweet, getTweetSection, resolveActionButton } from '../../shared/x-dom'
 import selectors from '../selectors'
 import addStyles from '../utilities/addStyles'
 import { getLocale, t } from '../../shared/i18n'
@@ -57,7 +58,7 @@ export function extractCountFromElement(el: Element): number {
   const ariaLabel = el.getAttribute('aria-label') || ''
 
   // 优先从 aria-label 中提取完整无缩写的数字（如 "367602 次查看" 或 "202 回复"）
-  const fullNumMatch = ariaLabel.match(/(\d[\d,]*)\s*(?:次|个)?(?:回复|转帖|喜欢|查看|查看帖子分析|书签|bookmarks|likes|retweets|replies|views|喜欢次数)/i)
+  const fullNumMatch = ariaLabel.match(/(\d[\d,]*)\s*(?:次|个|条)?(?:回复|转帖|喜欢|点赞|查看|查看帖子分析|书签|bookmarks|likes|retweets|replies|views|喜欢次数)/i)
   if (fullNumMatch) {
     const rawNum = fullNumMatch[1].replace(/,/g, '')
     const parsed = parseInt(rawNum, 10)
@@ -216,10 +217,10 @@ export function getTweetAuthor(group: Element): string | null {
   }
 
   // 2. 查找所属的 article 推文容器
-  const article = group.closest('article[data-testid="tweet"]') || group.closest('article')
+  const article = closestTweet(group) || group.closest('article')
   if (article) {
     // 2a. 查找推文顶部的 User-Name 区域
-    const userNameEl = article.querySelector('[data-testid="User-Name"]')
+    const userNameEl = getTweetSection(article, 'author') || article.querySelector('[data-testid="User-Name"]')
     if (userNameEl) {
       const userLink = userNameEl.querySelector('a[href^="/"]')
       if (userLink) {
@@ -356,6 +357,18 @@ export function addStatRatioBadges(targetUsername = '*') {
       flex-shrink: 0 !important;
       margin-left: 6px !important;
     }
+    [role="group"][id$="-counts"]:has(> [data-engagement-action] > .xf-stat-ratio-badge) > [data-engagement-action] {
+      flex: 1 1 auto !important;
+      min-width: auto !important;
+    }
+    [role="group"][id$="-counts"] > [data-engagement-action]:has(> .xf-stat-ratio-badge) {
+      display: flex !important;
+      align-items: center !important;
+    }
+    [role="group"][id$="-counts"] > [data-engagement-action] > .xf-stat-ratio-badge {
+      margin-left: -6px;
+      flex-shrink: 0;
+    }
     .xf-stat-ratio-badge + .x-focus-velocity-badge {
       margin-left: 2px !important;
     }
@@ -396,6 +409,8 @@ export function addStatRatioBadges(targetUsername = '*') {
       opacity: 1;
       transform: translateX(-50%) translateY(0);
     }
+    html[data-theme="dark"] .xf-instant-tooltip,
+    html[data-theme="dim"] .xf-instant-tooltip,
     html[style*="color-scheme: dark"] .xf-instant-tooltip,
     body[style*="background-color: rgb(0, 0, 0)"] .xf-instant-tooltip,
     body[style*="background-color: rgb(21, 32, 43)"] .xf-instant-tooltip {
@@ -403,6 +418,8 @@ export function addStatRatioBadges(targetUsername = '*') {
       color: #f7f9f9;
       border-color: rgba(255, 255, 255, 0.18);
     }
+    html[data-theme="dark"] .xf-instant-tooltip::after,
+    html[data-theme="dim"] .xf-instant-tooltip::after,
     html[style*="color-scheme: dark"] .xf-instant-tooltip::after,
     body[style*="background-color: rgb(0, 0, 0)"] .xf-instant-tooltip::after,
     body[style*="background-color: rgb(21, 32, 43)"] .xf-instant-tooltip::after {
@@ -425,7 +442,7 @@ export function addStatRatioBadges(targetUsername = '*') {
   const tweetGroups = document.querySelectorAll(selectors.tweetCounts)
 
   tweetGroups.forEach((group) => {
-    const article = group.closest('article')
+    const article = closestTweet(group) || group.closest('article')
     const badgeScope = article || group
 
     // 仅在自己的推文上展示数据比例徽章
@@ -437,7 +454,12 @@ export function addStatRatioBadges(targetUsername = '*') {
     let followers = profileFollowers
     if (!followers) {
       const author = getTweetAuthor(group)
-      followers = author ? knownFollowerCount(author, article?.querySelector('[data-testid="User-Name"]')) : null
+      followers = author
+        ? knownFollowerCount(
+            author,
+            article ? (getTweetSection(article, 'author') || article.querySelector('[data-testid="User-Name"]')) : null,
+          )
+        : null
     }
     if (!followers || followers <= 0) return
 
@@ -457,11 +479,12 @@ export function addStatRatioBadges(targetUsername = '*') {
     }
 
     // 遍历数据组里的按钮：reply, retweet, like, bookmark，加上浏览量链接
-    const btnItems: Element[] = Array.from(group.querySelectorAll('button[data-testid]'))
+    const btnItems: Element[] = Array.from(group.querySelectorAll('button[data-testid], [data-engagement-action]'))
     if (analyticsBtn) btnItems.push(analyticsBtn)
 
     btnItems.forEach((btn) => {
-      const testId = btn.getAttribute('data-testid')
+      const action = btn.getAttribute('data-engagement-action')
+      const testId = action === 'repost' ? 'retweet' : action || btn.getAttribute('data-testid')
       const isAnalytics = btn.tagName.toLowerCase() === 'a' || testId === 'analytics'
 
       const type = isAnalytics
@@ -476,7 +499,9 @@ export function addStatRatioBadges(targetUsername = '*') {
 
       if (!type) return
 
-      const count = type === 'analytics' ? impressionsCount : extractCountFromElement(btn)
+      const count = type === 'analytics'
+        ? impressionsCount
+        : extractCountFromElement(resolveActionButton(btn as HTMLElement) || btn)
       let level: LevelConfig | null = null
       let mainTitle = ''
       let subDetails = ''
@@ -542,7 +567,9 @@ export function addStatRatioBadges(targetUsername = '*') {
         }
       }
 
-      badge.removeAttribute('title')
+      if (badge.hasAttribute('title')) {
+        badge.removeAttribute('title')
+      }
 
       let labelSpan = badge.querySelector('.xf-badge-text') as HTMLElement | null
       if (!labelSpan) {
@@ -550,7 +577,9 @@ export function addStatRatioBadges(targetUsername = '*') {
         labelSpan.className = 'xf-badge-text'
         badge.appendChild(labelSpan)
       }
-      labelSpan.textContent = level.label
+      if (labelSpan.textContent !== level.label) {
+        labelSpan.textContent = level.label
+      }
 
       let ttPopup = badge.querySelector('.xf-instant-tooltip') as HTMLElement | null
       if (!ttPopup) {

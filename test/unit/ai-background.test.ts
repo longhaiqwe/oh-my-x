@@ -86,7 +86,7 @@ describe('AI background requests', () => {
     expect(JSON.parse(fetchMock.mock.calls[0][1].body).messages[0].content).toContain('中文转发总结选项')
   })
 
-  it.each(['XF_BUILD_SEARCH_QUERY', 'XF_TEST_AI_CONNECTION'])('times out and aborts a stalled %s fetch', async type => {
+  it.each(['XF_BUILD_SEARCH_QUERY', 'XF_TEST_AI_CONNECTION', 'XF_FETCH_AI_MODELS'])('times out and aborts a stalled %s fetch', async type => {
     fetchMock.mockImplementation(() => new Promise(() => {}))
     const { server } = start({ ...generate, type, text: 'Claude', config: { apiKey: 'test-key', baseUrl: 'https://ai.example/v1', model: 'model' } })
     await flushMicrotasks()
@@ -266,4 +266,79 @@ it('uses a saved custom style and returns its display name with the generation s
   expect(server.postMessage).toHaveBeenCalledWith(expect.objectContaining({
     presets: { optionA: 'summary', optionB: style.id }, styleNames: { optionB: style.name },
   }))
+})
+
+describe('获取模型列表（XF_FETCH_AI_MODELS）', () => {
+  const fetchModelsReq = (config: { baseUrl?: string; apiKey?: string }) => ({
+    type: 'XF_FETCH_AI_MODELS',
+    config,
+  })
+
+  it('未授权 AI 服务地址时不发请求', async () => {
+    permissions.contains.mockResolvedValue(false)
+    const { server } = start(fetchModelsReq({ baseUrl: 'https://ai.example/v1', apiKey: 'test-key' }))
+    await flushMicrotasks()
+    expect(server.postMessage).toHaveBeenCalledWith(expect.objectContaining({
+      ok: false,
+      error: { code: 'error.aiNotAuthorized' },
+    }))
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('拉取 Gemini 模型列表并去掉 models/ 前缀', async () => {
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({
+      data: [{ id: 'models/gemini-2.5-pro' }, { id: 'models/gemini-2.5-flash' }],
+    })))
+    const { server } = start(fetchModelsReq({
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+      apiKey: 'AIza-test',
+    }))
+    await flushMicrotasks()
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://generativelanguage.googleapis.com/v1beta/openai/models',
+      expect.objectContaining({
+        method: 'GET',
+        credentials: 'omit',
+        redirect: 'error',
+        headers: { authorization: 'Bearer AIza-test' },
+      }),
+    )
+    expect(server.postMessage).toHaveBeenCalledWith({
+      ok: true,
+      models: ['gemini-2.5-flash', 'gemini-2.5-pro'],
+    })
+  })
+
+  it('本机 localhost 允许不填 API Key 且不携带 authorization 头', async () => {
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({
+      data: [{ id: 'qwen2.5:7b' }],
+    })))
+    const { server } = start(fetchModelsReq({ baseUrl: 'http://localhost:11434/v1', apiKey: '' }))
+    await flushMicrotasks()
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://localhost:11434/v1/models',
+      expect.objectContaining({ method: 'GET', headers: {} }),
+    )
+    expect(server.postMessage).toHaveBeenCalledWith({ ok: true, models: ['qwen2.5:7b'] })
+  })
+
+  it('返回空模型列表时报错 error.aiModelsEmpty', async () => {
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ data: [] })))
+    const { server } = start(fetchModelsReq({ baseUrl: 'https://ai.example/v1', apiKey: 'test-key' }))
+    await flushMicrotasks()
+    expect(server.postMessage).toHaveBeenCalledWith({
+      ok: false,
+      error: { code: 'error.aiModelsEmpty' },
+    })
+  })
+
+  it('HTTP 报错时兼容数组包裹的 error 格式', async () => {
+    fetchMock.mockResolvedValue(new Response(JSON.stringify([{ error: { message: 'API key invalid' } }]), { status: 400 }))
+    const { server } = start(fetchModelsReq({ baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', apiKey: 'bad' }))
+    await flushMicrotasks()
+    expect(server.postMessage).toHaveBeenCalledWith({
+      ok: false,
+      error: { code: 'error.aiHttp', params: { status: 400, detail: 'API key invalid' } },
+    })
+  })
 })

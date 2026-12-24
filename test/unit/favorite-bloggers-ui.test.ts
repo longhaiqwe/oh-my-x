@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { closeFavoriteBloggersPanel, runFavoriteBloggersFeature } from '../../content-scripts/features/favorite-bloggers'
 import { createFavoriteBloggerWriter } from '../../shared/favorite-bloggers'
-import { KeyFavoriteBloggers, KeyFavoriteBloggersEnabled } from '../../storage-keys'
+import { KeyFavoriteBloggers, KeyFavoriteBloggersEnabled, KeyFavoriteBloggersNavEnabled } from '../../storage-keys'
 import { ensureQuickListNavEntry } from '../../content-scripts/features/quick-list'
 import { applyLanguageSetting } from '../../shared/i18n'
 import { getDynamicFeatureScopes } from '../../content-scripts/initialize'
@@ -232,14 +232,14 @@ describe('收藏界面', () => {
     follow.innerHTML = '<span style="font-family:Arial;font-size:15px;font-weight:700;line-height:20px">正在关注</span>'
     Object.defineProperty(follow, 'offsetHeight', { value: 36 })
     await runFavoriteBloggersFeature()
-    expect(button().style.height).toBe('28px')
+    expect(button().style.height).toBe('24px')
     expect(button().style.minWidth).toBe('0px')
     expect(button().querySelector('svg')).toBeNull()
     expect(button().style.fontSize).toBe('12px')
     expect(button().style.fontWeight).toBe('600')
     expect(button().style.fontFamily).toBe(getComputedStyle(nativeName).fontFamily)
-    expect(button().style.borderStyle).toBe('none')
-    expect(button().style.borderRadius).toBe('8px')
+    expect(button().style.borderStyle).toBe('solid')
+    expect(button().style.borderRadius).toBe('9999px')
   })
 
   it('导航面板支持链接添加、搜索和移除，使用正确的主页地址', async () => {
@@ -467,5 +467,76 @@ describe('收藏界面', () => {
     await flush()
     expect(nav().textContent).toContain('Favorites')
     expect(document.querySelector('.xf-favorites-panel')?.textContent).not.toMatch(/[\u4e00-\u9fff]/)
+  })
+
+  it('x-web 导航入口保持行方向左对齐、更新 data-label 并清理叠层 home-fill 图标', async () => {
+    document.body.innerHTML = `
+      <div data-app-frame>
+        <div data-app-frame-nav style="width: 256px;">
+          <div style="width: 256px;">
+            <nav>
+              <a href="/home" aria-label="主页" style="display: flex; flex-direction: row; align-items: center;">
+                <span class="nav-pill">
+                  <span class="nav-icon">
+                    <span class="layer-outline opacity-0"><svg data-icon="icon-home" viewBox="0 0 24 24"></svg></span>
+                    <span class="layer-fill"><svg data-icon="icon-home-fill" viewBox="0 0 24 24"></svg></span>
+                  </span>
+                  <span class="nav-label-wrap"><span data-label="主页">主页</span></span>
+                </span>
+              </a>
+              <a href="/alice" aria-label="个人资料"><svg data-icon="icon-person"></svg></a>
+            </nav>
+          </div>
+        </div>
+      </div>
+    `
+
+    await runFavoriteBloggersFeature()
+
+    const fav = nav()
+    expect(fav.style.flexDirection).toBe('')
+    expect(fav.style.alignItems).toBe('')
+    expect(fav.style.width).toBe('')
+    expect(fav.querySelector('[data-label]')?.getAttribute('data-label')).toBe('收藏')
+    expect(fav.querySelector('[data-label]')?.textContent).toBe('收藏')
+    expect(fav.querySelectorAll('svg')).toHaveLength(1)
+    expect(fav.querySelector('[data-icon="icon-home-fill"]')).toBeNull()
+    expect(fav.querySelector('.opacity-0')).toBeNull()
+  })
+
+  it('单独关闭收藏导航入口时，仅隐藏侧边栏入口，保留主页和资料卡收藏按钮', async () => {
+    stored[KeyFavoriteBloggersNavEnabled] = 'off'
+    await runFavoriteBloggersFeature()
+    expect(nav()).toBeNull()
+    expect(document.querySelectorAll('.xf-favorite-blogger-button')).toHaveLength(2)
+  })
+
+  it('x-web 侧边栏收藏入口与未选中原生项的字号和字重一致', async () => {
+    document.body.innerHTML = `
+      <div data-app-frame>
+        <div data-app-frame-nav style="width: 256px;">
+          <div style="width: 256px;">
+            <nav>
+              <a href="/home" aria-label="主页" aria-current="page">
+                <span class="nav-pill">
+                  <svg data-icon="icon-home" viewBox="0 0 24 24"></svg>
+                  <span data-label="主页" style="font-size: 17px; font-weight: 700;">主页</span>
+                </span>
+              </a>
+              <a href="/explore" aria-label="探索">
+                <span class="nav-pill">
+                  <svg data-icon="icon-search" viewBox="0 0 24 24"></svg>
+                  <span data-label="探索" style="font-size: 17px; font-weight: 500;">探索</span>
+                </span>
+              </a>
+            </nav>
+          </div>
+        </div>
+      </div>
+    `
+    await runFavoriteBloggersFeature()
+    const favLabel = nav().querySelector<HTMLElement>('[data-label]')!
+    expect(favLabel.style.fontWeight).toBe('500')
+    expect(favLabel.style.fontSize).toBe('17px')
   })
 })

@@ -1,3 +1,4 @@
+import { getTweetSection } from '../../shared/x-dom'
 import type { AiErrorDescription } from '../../shared/ai-error'
 import { isDarkTheme } from './keyword-picker/theme'
 // 回复区 AI 打分在 X 页面上的界面：分数标签、折叠条、标题栏按钮。
@@ -186,7 +187,7 @@ function stop(e: Event) {
 
 /** 推文底部的操作栏（回复、转发、喜欢那一行） */
 function actionGroup(article: HTMLElement): HTMLElement | null {
-  return (
+  return getTweetSection(article, 'counts') ?? (
     Array.from(article.querySelectorAll<HTMLElement>('[role="group"]')).find(
       (group) => group.querySelector('[data-testid="reply"]') && group.querySelector('[data-testid="like"], [data-testid="unlike"]'),
     ) ?? null
@@ -375,7 +376,7 @@ export interface AiPillState {
 /** 帖子页顶部「← 帖子」标题栏那一行；找不到时返回 null */
 export function findHeaderRow(root: ParentNode = document): HTMLElement | null {
   const back = root.querySelector<HTMLElement>('[data-testid="primaryColumn"] [data-testid="app-bar-back"]')
-  return back?.parentElement?.parentElement ?? null
+  return back?.parentElement?.parentElement ?? root.querySelector('[data-app-frame] main [data-page-header]')
 }
 
 /**

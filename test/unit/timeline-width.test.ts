@@ -147,6 +147,13 @@ describe('changeTimelineWidth', () => {
     const cssWithSidebar = document.getElementById('xf-style-timelineWidth')!.textContent!
     expect(cssWithSidebar).toContain('margin-right: 20px;')
   })
+
+  it('uses minmax(350px, 1fr) and caps aside at 424px for x-web layout', () => {
+    changeTimelineWidth(760, 'off')
+    const css = document.getElementById('xf-style-timelineWidth')!.textContent!
+    expect(css).toContain('grid-template-columns: minmax(0, var(--x-main-column-width)) minmax(350px, 1fr) !important;')
+    expect(css).toMatch(/> aside\s*\{\s*max-width:\s*424px;\s*\}/)
+  })
 })
 
 // 私信页（/i/chat，旧地址 /messages 会跳过来）：主列后面没有右侧栏，聊天区宽度由 X 自己决定。

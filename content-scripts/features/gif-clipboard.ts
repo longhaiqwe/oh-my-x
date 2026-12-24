@@ -1,3 +1,4 @@
+import { COMPOSER_TEXTAREA } from '../utilities/composer-roots'
 import { gifFileFromClipboardHtml } from '../../shared/gif-clipboard'
 import { AppError, errorText } from '../../shared/errors'
 
@@ -29,7 +30,7 @@ export function initGifClipboardPaste() {
 export function handleGifPaste(event: ClipboardEvent) {
   if ((event as ClipboardEvent & { __xfHandled?: boolean }).__xfHandled) return
   const target = event.target instanceof Element ? event.target : null
-  const editor = target?.closest<HTMLElement>('[contenteditable="true"][data-testid^="tweetTextarea"]')
+  const editor = target?.closest<HTMLElement>(`[contenteditable="true"][data-testid^="tweetTextarea"], ${COMPOSER_TEXTAREA}`)
   if (!editor || !event.clipboardData) return
   // 有原生文件时直接使用 X 的原生粘贴，普通内容也不处理。
   if (event.clipboardData.files.length) return
@@ -42,6 +43,14 @@ export function handleGifPaste(event: ClipboardEvent) {
     if (!file) throw new AppError('error.gifPasteFailed')
     const data = new DataTransfer()
     data.items.add(file)
+    if (editor instanceof HTMLTextAreaElement) {
+      const composer = editor.closest('[data-composer]')
+      const input = composer?.querySelector<HTMLInputElement>('input[type="file"][accept*="image"]')
+      if (!input || input.disabled) throw new AppError('error.gifPasteFailed')
+      input.files = data.files
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+      return
+    }
     const paste = new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true, composed: true })
     ;(paste as ClipboardEvent & { __xfHandled?: boolean }).__xfHandled = true
     // DraftJS 的文件粘贴处理器消费该事件，并按附件上传；不触发发帖。

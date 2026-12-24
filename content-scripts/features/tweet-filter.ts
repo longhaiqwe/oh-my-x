@@ -1,3 +1,4 @@
+import { findTweets } from '../../shared/x-dom'
 import { getLocale, t } from '../../shared/i18n'
 import { extractTweetInfo } from '../../shared/parse-tweet'
 import {
@@ -271,7 +272,7 @@ export function applyTweetAllow(article: HTMLElement) {
 
 export function cleanupTweetFilter() {
   document.querySelectorAll<HTMLElement>(`[${TF_REPLACEMENT_ATTR}]`).forEach((el) => el.remove())
-  document.querySelectorAll<HTMLElement>(`article[${TF_STATE_ATTR}]`).forEach((article) => {
+  document.querySelectorAll<HTMLElement>(`[${TF_STATE_ATTR}]`).forEach((article) => {
     applyTweetAllow(article)
   })
 }
@@ -286,7 +287,7 @@ export async function runTweetFilter(force = false) {
 
   ensureTweetFilterStyles()
 
-  const articles = document.querySelectorAll<HTMLElement>('article[data-testid="tweet"]')
+  const articles = findTweets()
   if (!articles.length) return
 
   for (const article of Array.from(articles)) {

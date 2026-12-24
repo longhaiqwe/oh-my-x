@@ -218,8 +218,8 @@ export function extractQueryIdFromScript(scriptText: string, operationName: stri
 
   // 按对象作用域配对属性，避免在压缩 bundle 中跨过相邻操作配置。
   // 字符串整体消费，字符串里的花括号不会影响作用域；metadata 可嵌套。
-  const tokens = /["']?(queryId|operationName)["']?\s*:\s*["']([A-Za-z0-9_-]+)["']|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[{}]/g
-  const scopes: Array<{ queryId?: string; operationName?: string }> = [{}]
+  const tokens = /["']?(queryId|operationName|id|name)["']?\s*:\s*["']([A-Za-z0-9_-]+)["']|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[{}]/g
+  const scopes: Array<{ queryId?: string; operationName?: string; id?: string; name?: string }> = [{}]
   for (const token of scriptText.matchAll(tokens)) {
     if (token[0] === '{') {
       scopes.push({})
@@ -227,10 +227,11 @@ export function extractQueryIdFromScript(scriptText: string, operationName: stri
       if (scopes.length > 1) scopes.pop()
     } else if (token[1]) {
       const scope = scopes[scopes.length - 1]
-      scope[token[1] as 'queryId' | 'operationName'] = token[2]
+      scope[token[1] as 'queryId' | 'operationName' | 'id' | 'name'] = token[2]
       if (scope.operationName === operationName && /^[A-Za-z0-9_-]{20,45}$/.test(scope.queryId || '')) {
         return scope.queryId!
       }
+      if (scope.name === operationName && /^[A-Za-z0-9_-]{20,64}$/.test(scope.id || '')) return scope.id!
     }
   }
   return null

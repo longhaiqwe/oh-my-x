@@ -1,3 +1,4 @@
+import { findTweets, getTweetSection, LEGACY_TWEET, resolveActionButton, tweetActionSelector, X_WEB_DETAIL_TWEET, X_WEB_TWEET } from '../../shared/x-dom'
 /*
  * 列表页推文底栏曝光数（浏览量）恢复组件
  *
@@ -22,12 +23,14 @@ import { KeyViewCount } from '../../storage-keys'
 import { ACCENT, accentAlpha } from '../utilities/colors'
 import { getStorage } from '../utilities/storage'
 
-const TWEET_SELECTOR = 'article[data-testid="tweet"]'
 const NESTED_CONTENT_SELECTOR = [
-  TWEET_SELECTOR,
   'div[role="link"]',
+  '[data-testid="quoteTweet"]',
   '[data-testid="tweetText"]',
   '[data-testid="twitterArticleRichTextView"]',
+  '[data-slot="embedded-tweet-frame"]',
+  '[id$="-attachments"]',
+  '[id$="-text"]',
 ].join(', ')
 
 const SLOT_CLASS = 'xf-view-count-slot'
@@ -108,6 +111,16 @@ function ensureViewCounterStyles() {
       min-width: fit-content;
     }
 
+    [role="group"][id$="-counts"]:has(> .${SLOT_CLASS}) > [data-engagement-action],
+    [role="group"][id$="-counts"] > .${SLOT_CLASS} {
+      flex: 1 1 auto !important;
+      min-width: auto !important;
+    }
+
+    [role="group"][id$="-counts"] > .${SLOT_CLASS} {
+      padding-left: 10px;
+    }
+
     .${LINK_CLASS} {
       display: inline-flex;
       align-items: center;
@@ -167,6 +180,7 @@ function ensureViewCounterStyles() {
       padding-left: 4px;
       white-space: nowrap;
       line-height: 16px;
+      font-variant-numeric: tabular-nums;
       color: inherit !important;
       user-select: none;
     }
@@ -184,7 +198,11 @@ function ensureViewCounterStyles() {
 
 function belongsToArticle(el: Element, article: Element): boolean {
   const boundary = el.closest(NESTED_CONTENT_SELECTOR)
-  return !boundary || boundary.contains(article)
+  if (boundary && !boundary.contains(article)) return false
+
+  // A semantic <article> inside the timeline wrapper is part of the same post.
+  const owner = el.closest(`${LEGACY_TWEET}, ${X_WEB_TWEET}`) || el.closest(X_WEB_DETAIL_TWEET)
+  return !owner || owner.contains(article)
 }
 
 /**
@@ -231,6 +249,8 @@ export function getCachedTweetViews(article: Element, knownStatusId?: string): n
  * 找出属于该推文卡片自身的底部操作栏 [role="group"]
  */
 export function findOwnActionGroup(article: Element): HTMLElement | null {
+  const semantic = getTweetSection(article, 'counts')
+  if (semantic) return semantic
   const groups = article.querySelectorAll<HTMLElement>('[role="group"]')
   for (const group of Array.from(groups)) {
     if (!belongsToArticle(group, article)) continue
@@ -250,9 +270,9 @@ export function findOwnActionGroup(article: Element): HTMLElement | null {
  */
 export function findLikeAnchorSlot(group: HTMLElement): HTMLElement | null {
   const anchorBtn =
-    group.querySelector<HTMLElement>('button[data-testid="like"], button[data-testid="unlike"]') ||
-    group.querySelector<HTMLElement>('button[data-testid="retweet"], button[data-testid="unretweet"]') ||
-    group.querySelector<HTMLElement>('button[data-testid="reply"]')
+    group.querySelector<HTMLElement>(tweetActionSelector('like')) ||
+    group.querySelector<HTMLElement>(tweetActionSelector('retweet')) ||
+    group.querySelector<HTMLElement>(tweetActionSelector('reply'))
   if (!anchorBtn) return null
 
   let slot: HTMLElement | null = anchorBtn
@@ -264,33 +284,39 @@ export function findLikeAnchorSlot(group: HTMLElement): HTMLElement | null {
 
 function getReferenceActionStyle(group: HTMLElement) {
   // 优先取未激活态的回复 / 转帖 / 喜欢按钮，避免已点赞粉色或已转帖绿色污染中性灰文字色
-  const neutralBtn =
-    group.querySelector<HTMLElement>('button[data-testid="reply"]') ||
+  const neutralBtn = resolveActionButton(
+    group.querySelector<HTMLElement>(tweetActionSelector('reply')) ||
     group.querySelector<HTMLElement>('button[data-testid="retweet"]') ||
     group.querySelector<HTMLElement>('button[data-testid="like"]') ||
-    group.querySelector<HTMLElement>('button[data-testid="unlike"]')
+    group.querySelector<HTMLElement>('button[data-testid="unlike"]'),
+  )
 
   if (!neutralBtn) return null
 
   const labelContainer =
+    neutralBtn.querySelector<HTMLElement>('.x-animated-count-visual') ||
+    neutralBtn.querySelector<HTMLElement>('.tabular-nums') ||
     neutralBtn.querySelector<HTMLElement>('[data-testid="app-text-transition-container"] span') ||
     neutralBtn.querySelector<HTMLElement>('[data-testid="app-text-transition-container"]') ||
     neutralBtn.querySelector<HTMLElement>('.css-146c3p1') ||
-    neutralBtn
+    group.querySelector<HTMLElement>('.x-animated-count-visual, .tabular-nums') ||
+    document.querySelector<HTMLElement>('[role="group"][id$="-counts"] :is(.x-animated-count-visual, .tabular-nums)')
 
   const iconEl = neutralBtn.querySelector<SVGElement>('svg')
 
   try {
-    const textComp = window.getComputedStyle(labelContainer)
-    const iconComp = iconEl ? window.getComputedStyle(iconEl) : textComp
+    const btnComp = window.getComputedStyle(neutralBtn)
+    const textComp = labelContainer ? window.getComputedStyle(labelContainer) : null
+    const iconComp = iconEl ? window.getComputedStyle(iconEl) : btnComp
     return {
-      color: iconComp.color || textComp.color || 'rgb(83, 100, 113)',
-      fontSize: textComp.fontSize || '13px',
+      color: iconComp.color || textComp?.color || btnComp.color || 'rgb(83, 100, 113)',
+      fontSize: textComp?.fontSize || '13px',
       fontFamily:
-        textComp.fontFamily ||
+        textComp?.fontFamily ||
+        btnComp.fontFamily ||
         'TwitterChirp, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif',
-      fontWeight: textComp.fontWeight || '400',
-      lineHeight: textComp.lineHeight || '16px',
+      fontWeight: textComp?.fontWeight || '400',
+      lineHeight: textComp?.lineHeight || '16px',
     }
   } catch {
     return null
@@ -348,16 +374,19 @@ export function updateViewCounters(): boolean {
     return false
   }
 
-  const articles = document.querySelectorAll<HTMLElement>(TWEET_SELECTOR)
+  const articles = findTweets()
   let changed = false
 
   articles.forEach((article) => {
-    if (article.parentElement?.closest(TWEET_SELECTOR)) return
     if (article.closest('[data-testid="twitterArticleRichTextView"]')) return
 
-    const existingSlot = Array.from(article.querySelectorAll<HTMLElement>(`.${SLOT_CLASS}`)).find((el) =>
+    const [existingSlot, ...duplicates] = Array.from(article.querySelectorAll<HTMLElement>(`.${SLOT_CLASS}`)).filter((el) =>
       belongsToArticle(el, article),
     )
+    for (const duplicate of duplicates) {
+      duplicate.remove()
+      changed = true
+    }
 
     // 页面已有原生浏览量（如详情页主帖、长文页或 X 恢复原生展示）：不重复注入
     if (hasNativeAnalyticsLink(article)) {
